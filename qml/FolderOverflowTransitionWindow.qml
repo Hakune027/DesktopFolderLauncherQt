@@ -100,6 +100,12 @@ Window {
         interval: 16
         repeat: false
         onTriggered: {
+            // The overflow panel applies its native desktop-layer effects
+            // asynchronously when it first becomes visible. Reassert the
+            // transition window's order afterwards, before hiding the source
+            // thumbnails, so the moving copies stay above the panel surface.
+            if (typeof windowEffects !== "undefined")
+                windowEffects.raiseInDesktopLayer(root);
             root.sourceHandoffReady(root.expanding);
             transitionAnimation.start();
         }

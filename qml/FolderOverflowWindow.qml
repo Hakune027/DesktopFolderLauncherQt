@@ -55,6 +55,10 @@ Window {
     width: panel.width
     height: panel.height
     visible: visualExpanded && totalItems > startIndex
+    // QML item opacity cannot fade the native blur-behind surface. In glass
+    // mode animate the HWND as a whole so the backdrop, tint, border and
+    // content appear and disappear together.
+    opacity: frostedGlassEnabled ? revealProgress : 1
     color: "transparent"
     flags: Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
            | Qt.WindowDoesNotAcceptFocus
@@ -94,7 +98,9 @@ Window {
         surfaceBorderColor: root.surfaceBorderColor
         showInnerBorder: root.showInnerBorder
         innerBorderColor: root.innerBorderColor
-        opacity: root.revealProgress
+        // Native window opacity performs the fade in glass mode. Keep the
+        // existing item-level fade for fully transparent/non-glass surfaces.
+        opacity: root.frostedGlassEnabled ? 1 : root.revealProgress
         transform: Scale {
             origin.x: root.expansionDirection === "left" ? panel.width
                       : root.expansionDirection === "right" ? 0 : panel.width / 2

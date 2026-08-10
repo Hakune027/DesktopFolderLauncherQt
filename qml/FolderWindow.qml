@@ -669,6 +669,9 @@ Window {
 
     FolderOverflowTransitionWindow {
         id: overflowTransition
+        // A transient native child is guaranteed to remain above the overflow
+        // panel while its icon copies cross onto that panel.
+        transientParent: overflowPanel
         folderData: root.folderData
         startIndex: root.compactVisibleCount
         onSourceHandoffReady: function(expanding) {
