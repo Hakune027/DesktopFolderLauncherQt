@@ -82,77 +82,68 @@ Window {
     property int configuredColumns: folderData ? folderData.gridColumns : 3
     property int configuredRows: folderData ? folderData.gridRows : 2
     property string expansionDirection: folderData ? folderData.expansionDirection : "down"
-    property bool horizontalExpansion: expansionDirection === "left"
-                                       || expansionDirection === "right"
+    property string activeExpansionDirection: "down"
+    readonly property string visualExpansionDirection: overflowVisualExpanded
+                                                       ? activeExpansionDirection
+                                                       : expansionDirection
+    property bool horizontalExpansion: visualExpansionDirection === "left"
+                                       || visualExpansionDirection === "right"
     property bool overflowEnabled: folderData && folderData.overflowMode
     property int compactVisibleCount: Math.max(0, configuredColumns * configuredRows - 1)
-    property int overflowClusterSlot: expansionDirection === "up"
+    property int overflowClusterSlot: visualExpansionDirection === "up"
                                       ? Math.max(0, configuredColumns - 1)
-                                      : expansionDirection === "left"
+                                      : visualExpansionDirection === "left"
                                         ? Math.max(0, (configuredRows - 1) * configuredColumns)
                                         : Math.max(0, configuredColumns * configuredRows - 1)
     property bool overflowExpanded: false
+    // Keep the expanded delegates alive until the native geometry animation
+    // finishes. Otherwise a transparent folder has no pixels left to show the
+    // collapse: overflow icons disappear before the window starts shrinking.
+    property bool overflowCollapsing: false
+    readonly property bool overflowVisualExpanded: overflowExpanded || overflowCollapsing
+    property bool overflowTransitionActive: false
     signal expansionRequested(var window)
     property bool iconContextMenuOpen: false
     property int overflowPreviewRevision: 0
+    property real overflowPreviewOpacity: 1
     property int totalItems: folderData ? folderData.itemCount : 0
     property bool hasOverflow: overflowEnabled && totalItems > compactVisibleCount
+    property int overflowItemCount: Math.max(0, totalItems - compactVisibleCount)
     property int collapsedSlots: Math.min(totalItems, compactVisibleCount) + (hasOverflow ? 1 : 0)
-    property int layoutColumns: overflowEnabled && overflowExpanded && horizontalExpansion
-                                ? Math.max(configuredColumns,
-                                           Math.ceil(totalItems / Math.max(1, configuredRows)))
-                                : configuredColumns
-    property int layoutRows: overflowEnabled && overflowExpanded && !horizontalExpansion
-                             ? Math.max(configuredRows,
-                                        Math.ceil(totalItems / Math.max(1, configuredColumns)))
-                             : configuredRows
-    property real collapsedAnchorX: 0
-    property real collapsedAnchorY: 0
-    property real expansionAnchorRight: 0
-    property real expansionAnchorBottom: 0
-    property string activeExpansionDirection: "down"
-    property bool hasCollapsedAnchor: false
     function compactSlotForIndex(index) {
         return index >= overflowClusterSlot ? index + 1 : index;
     }
-    function expandedSlotForIndex(index) {
-        let extraRows = Math.max(0, layoutRows - configuredRows);
-        let extraColumns = Math.max(0, layoutColumns - configuredColumns);
-        let baseRowOffset = expansionDirection === "up" ? extraRows : 0;
-        let baseColumnOffset = expansionDirection === "left" ? extraColumns : 0;
-
-        if (index < compactVisibleCount) {
-            let compactSlot = compactSlotForIndex(index);
-            let baseRow = Math.floor(compactSlot / configuredColumns);
-            let baseColumn = compactSlot % configuredColumns;
-            return baseRow * layoutColumns + baseColumn;
+    function playOverflowTransition(expanding) {
+        if (!root.folderData || root.folderData.overflowCover !== ""
+                || !root.hasOverflow) {
+            root.overflowTransitionActive = false;
+            return;
         }
 
-        let overflowIndex = index - compactVisibleCount;
-        let clusterRow = Math.floor(overflowClusterSlot / configuredColumns) + baseRowOffset;
-        let clusterColumn = overflowClusterSlot % configuredColumns + baseColumnOffset;
-        if (overflowIndex === 0)
-            return clusterRow * layoutColumns + clusterColumn;
-
-        let remaining = overflowIndex - 1;
-        if (expansionDirection === "up") {
-            for (let row = extraRows - 1; row >= 0; --row)
-                for (let column = 0; column < layoutColumns; ++column)
-                    if (remaining-- === 0) return row * layoutColumns + column;
-        } else if (expansionDirection === "left") {
-            for (let column = extraColumns - 1; column >= 0; --column)
-                for (let row = 0; row < layoutRows; ++row)
-                    if (remaining-- === 0) return row * layoutColumns + column;
-        } else if (expansionDirection === "right") {
-            for (let column = configuredColumns; column < layoutColumns; ++column)
-                for (let row = 0; row < layoutRows; ++row)
-                    if (remaining-- === 0) return row * layoutColumns + column;
-        } else {
-            for (let row = configuredRows; row < layoutRows; ++row)
-                for (let column = 0; column < layoutColumns; ++column)
-                    if (remaining-- === 0) return row * layoutColumns + column;
+        let origins = [];
+        let targets = [];
+        let previewSize = root.layoutIconSize * 0.31;
+        let clusterScreenX = root.x + root.layoutEdgePadding + overflowCluster.x;
+        let clusterScreenY = root.y + root.layoutHeaderHeight
+                             + root.layoutEdgePadding + overflowCluster.y;
+        let count = root.overflowItemCount;
+        for (let i = 0; i < count; ++i) {
+            let previewSlot = i % 4;
+            let layer = Math.floor(i / 4);
+            let layerOffset = Math.min(root.layoutIconSize * 0.06, layer * 1.5);
+            origins.push({
+                "x": clusterScreenX
+                     + root.layoutIconSize * (previewSlot % 2 === 0 ? 0.16 : 0.53)
+                     + (layer % 2 === 0 ? layerOffset : -layerOffset),
+                "y": clusterScreenY
+                     + root.layoutIconSize * (previewSlot < 2 ? 0.16 : 0.53)
+                     + (layer % 3 === 0 ? -layerOffset : layerOffset),
+                "width": previewSize,
+                "height": previewSize
+            });
+            targets.push(overflowPanel.iconRectForIndex(root.compactVisibleCount + i));
         }
-        return clusterRow * layoutColumns + clusterColumn;
+        overflowTransition.play(expanding, origins, targets);
     }
     property int layoutIconSize: folderData ? folderData.iconSize : 64
     property bool showFolderHeader: !folderData || folderData.showFolderName
@@ -160,12 +151,17 @@ Window {
     property int layoutHeaderHeight: showFolderHeader ? 50 : 0
     property int layoutVerticalSpacing: layoutEffectiveSpacing
     property int layoutVerticalCellSize: layoutIconSize + layoutVerticalSpacing
-    property int layoutGridWidth: layoutColumns * layoutIconSize
-                                  + Math.max(0, layoutColumns - 1) * (layoutCellSize - layoutIconSize)
-    property int layoutGridHeight: layoutRows * layoutIconSize
-                                   + Math.max(0, layoutRows - 1) * layoutVerticalSpacing
-    property int targetWindowWidth: layoutGridWidth + layoutEdgePadding * 2
-    property int targetWindowHeight: layoutHeaderHeight + layoutGridHeight + layoutEdgePadding * 2
+    property int baseGridWidth: configuredColumns * layoutIconSize
+                                + Math.max(0, configuredColumns - 1)
+                                  * (layoutCellSize - layoutIconSize)
+    property int baseGridHeight: configuredRows * layoutIconSize
+                                 + Math.max(0, configuredRows - 1) * layoutVerticalSpacing
+    property int baseWindowWidth: baseGridWidth + layoutEdgePadding * 2
+    property int baseWindowHeight: layoutHeaderHeight + baseGridHeight
+                                   + layoutEdgePadding * 2
+    property int overflowPanelGap: Math.max(8, Math.min(16, layoutEdgePadding / 2))
+    property int targetWindowWidth: baseWindowWidth
+    property int targetWindowHeight: baseWindowHeight
     property bool geometryReady: false
     property bool lightTheme: folderData && folderData.backgroundStyle === "white"
     property color foregroundColor: lightTheme ? "#E6202430" : "#F5FFFFFF"
@@ -216,17 +212,7 @@ Window {
     function animateToTargetGeometry() {
         if (!geometryReady || typeof windowEffects === "undefined")
             return;
-        let targetX = hasCollapsedAnchor && activeExpansionDirection === "left"
-                ? (overflowExpanded ? expansionAnchorRight - targetWindowWidth : collapsedAnchorX)
-                : root.x;
-        let targetY = hasCollapsedAnchor && activeExpansionDirection === "up"
-                ? (overflowExpanded ? expansionAnchorBottom - targetWindowHeight : collapsedAnchorY)
-                : root.y;
-        if (!overflowExpanded && hasCollapsedAnchor) {
-            targetX = collapsedAnchorX;
-            targetY = collapsedAnchorY;
-        }
-        windowEffects.animateGeometry(root, targetX, targetY,
+        windowEffects.animateGeometry(root, root.x, root.y,
                                       targetWindowWidth, targetWindowHeight, 240);
     }
 
@@ -245,37 +231,34 @@ Window {
     onOverflowEnabledChanged: if (!overflowEnabled) overflowExpanded = false
     onHasOverflowChanged: if (!hasOverflow) overflowExpanded = false
     onOverflowExpandedChanged: {
+        let expanding = overflowExpanded;
+        overflowTransitionActive = root.folderData
+                                   && root.folderData.overflowCover === ""
+                                   && root.hasOverflow;
         if (overflowExpanded) {
+            overflowCollapsing = false;
             root.expansionRequested(root);
-            collapsedAnchorX = root.x;
-            collapsedAnchorY = root.y;
-            expansionAnchorRight = root.x + root.width;
-            expansionAnchorBottom = root.y + root.height;
             activeExpansionDirection = expansionDirection;
-            hasCollapsedAnchor = true;
-            // Keep the component on the desktop layer even while expanded.
-            // Menus and the settings window are independent popup windows and
-            // can still activate normally.
-            if (typeof windowEffects !== "undefined")
-                windowEffects.raiseInDesktopLayer(root);
+        } else {
+            overflowCollapsing = overflowEnabled && hasOverflow;
         }
-        Qt.callLater(root.animateToTargetGeometry);
+        root.playOverflowTransition(expanding);
         geometrySettleTimer.restart();
     }
     Timer {
         id: geometrySettleTimer
-        interval: 260
+        interval: 390
         repeat: false
         onTriggered: {
             if (!root.overflowExpanded) {
-                root.hasCollapsedAnchor = false;
-                Qt.callLater(root.clampToAvailableScreen);
-                if (typeof windowEffects !== "undefined")
-                    windowEffects.sendToDesktopLayer(root);
+                root.overflowCollapsing = false;
             }
         }
     }
-    onExpansionDirectionChanged: if (overflowExpanded) overflowExpanded = false
+    onExpansionDirectionChanged: {
+        if (overflowExpanded)
+            overflowExpanded = false;
+    }
     onActiveChanged: {
         if (!active && overflowExpanded)
             desktopCollapseTimer.restart();
@@ -341,17 +324,20 @@ Window {
     Rectangle {
         id: folder
 
-        anchors.fill: parent
+        z: 10
+        x: 0
+        y: 0
+        width: root.baseWindowWidth
+        height: root.baseWindowHeight
 
         radius: root.frostedGlassEnabled ? 0
                                          : (root.folderData ? root.folderData.cornerRadius : 30)
 
         color: {
             let configuredOpacity = root.folderData ? root.folderData.backgroundOpacity : 0.8;
-            let effectiveOpacity = root.overflowExpanded && configuredOpacity > 0
-                    ? Math.max(configuredOpacity, 0.86) : configuredOpacity;
+            let effectiveOpacity = configuredOpacity;
             if (root.frostedGlassEnabled) {
-                let glassTint = effectiveOpacity * (root.overflowExpanded ? 0.62 : 0.28);
+                let glassTint = effectiveOpacity * 0.28;
                 return root.lightTheme
                        ? Qt.rgba(1, 1, 1, glassTint)
                        : Qt.rgba(0.04, 0.04, 0.055, glassTint);
@@ -436,7 +422,7 @@ Window {
                 font.weight: Font.DemiBold
                 anchors.verticalCenter: parent.verticalCenter
                 elide: Text.ElideRight
-                width: Math.max(0, root.width - root.layoutEdgePadding * 2 - 82)
+                width: Math.max(0, folder.width - root.layoutEdgePadding * 2 - 82)
             }
 
             Rectangle {
@@ -462,8 +448,8 @@ Window {
         Item {
             x: root.layoutEdgePadding
             y: root.layoutHeaderHeight + root.layoutEdgePadding
-            width: root.layoutGridWidth
-            height: root.layoutGridHeight
+            width: root.baseGridWidth
+            height: root.baseGridHeight
 
             Repeater {
                 model: folderData ? folderData.items : null
@@ -481,25 +467,14 @@ Window {
                     iconTone: root.folderData ? root.folderData.iconTone : "original"
 
                     itemIndex: index
-                    visible: !root.overflowEnabled || root.overflowExpanded
-                             || index < root.compactVisibleCount
+                    visible: !root.overflowEnabled || index < root.compactVisibleCount
                     indexedLayout: root.overflowEnabled
                     layoutIndex: root.overflowEnabled
-                                 ? (root.overflowExpanded
-                                    ? root.expandedSlotForIndex(index)
-                                    : root.compactSlotForIndex(index))
+                                 ? root.compactSlotForIndex(index)
                                  : index
-                    layoutColumns: root.layoutColumns
-                    layoutRows: root.layoutRows
+                    layoutColumns: root.configuredColumns
+                    layoutRows: root.configuredRows
                     horizontalLayout: false
-                    layoutOffsetX: index < root.compactVisibleCount
-                                   && root.activeExpansionDirection === "left"
-                                   && root.hasCollapsedAnchor
-                                   ? root.width - (root.expansionAnchorRight - root.collapsedAnchorX) : 0
-                    layoutOffsetY: index < root.compactVisibleCount
-                                   && root.activeExpansionDirection === "up"
-                                   && root.hasCollapsedAnchor
-                                   ? root.height - (root.expansionAnchorBottom - root.collapsedAnchorY) : 0
                     draggable: true
                     doubleClickToLaunch: root.folderData
                                          ? root.folderData.doubleClickToLaunch : false
@@ -529,14 +504,15 @@ Window {
                             return;
                         }
 
-                        let column = Math.max(0, Math.min(root.layoutColumns - 1,
+                        let column = Math.max(0, Math.min(root.configuredColumns - 1,
                                           Math.round(x / root.layoutCellSize)));
-                        let row = Math.max(0, Math.min(root.layoutRows - 1,
+                        let row = Math.max(0, Math.min(root.configuredRows - 1,
                                        Math.round(y / root.layoutVerticalCellSize)));
-                        let targetSlot = row * root.layoutColumns + column;
+                        let targetSlot = row * root.configuredColumns + column;
                         let targetIndex = index;
-                        for (let candidate = 0; candidate < root.totalItems; ++candidate) {
-                            if (root.expandedSlotForIndex(candidate) === targetSlot) {
+                        for (let candidate = 0;
+                             candidate < root.compactVisibleCount; ++candidate) {
+                            if (root.compactSlotForIndex(candidate) === targetSlot) {
                                 targetIndex = candidate;
                                 break;
                             }
@@ -549,7 +525,7 @@ Window {
 
             Rectangle {
                 id: overflowCluster
-                visible: root.hasOverflow && !root.overflowExpanded
+                visible: root.hasOverflow
                 x: (root.overflowClusterSlot % Math.max(1, root.configuredColumns))
                    * root.layoutCellSize
                 y: Math.floor(root.overflowClusterSlot / Math.max(1, root.configuredColumns))
@@ -586,6 +562,7 @@ Window {
                     Item {
                         required property int index
                         visible: !root.folderData || root.folderData.overflowCover === ""
+                        opacity: root.overflowPreviewOpacity
                         readonly property var overflowItem: {
                             root.overflowPreviewRevision;
                             return root.folderData
@@ -624,11 +601,84 @@ Window {
                 }
 
                 HoverHandler { id: clusterHover }
-                TapHandler { onTapped: root.overflowExpanded = true }
+                TapHandler { onTapped: root.overflowExpanded = !root.overflowExpanded }
                 Behavior on color { ColorAnimation { duration: 130 } }
                 scale: clusterHover.hovered ? 1.05 : 1
                 Behavior on scale { NumberAnimation { duration: 150; easing.type: Easing.OutCubic } }
             }
+        }
+    }
+
+    // A separate native window owns the overflow grid. Expanding it never
+    // changes this folder window's geometry or delegate layout.
+    FolderOverflowWindow {
+        id: overflowPanel
+        x: root.visualExpansionDirection === "left"
+           ? root.x - root.overflowPanelGap - width
+           : root.visualExpansionDirection === "right"
+             ? root.x + root.width + root.overflowPanelGap
+             : root.x
+        y: root.visualExpansionDirection === "up"
+           ? root.y - root.overflowPanelGap - height
+           : root.visualExpansionDirection === "down"
+             ? root.y + root.height + root.overflowPanelGap
+             : root.y + root.layoutHeaderHeight
+
+        folderData: root.folderData
+        expansionDirection: root.visualExpansionDirection
+        startIndex: root.compactVisibleCount
+        totalItems: root.totalItems
+        baseColumns: root.configuredColumns
+        baseRows: root.configuredRows
+        iconSize: root.layoutIconSize
+        cellSize: root.layoutCellSize
+        verticalCellSize: root.layoutVerticalCellSize
+        edgePadding: root.layoutEdgePadding
+        expanded: root.overflowExpanded
+        visualExpanded: root.overflowVisualExpanded
+        sharedTransitionActive: root.overflowTransitionActive
+        sharedTransitionCount: root.folderData
+                               && root.folderData.overflowCover === ""
+                               ? root.overflowItemCount : 0
+        showIconNames: root.showIconLabels
+        showIconBorder: root.folderData ? root.folderData.showIconBorder : false
+        doubleClickToLaunch: root.folderData
+                             ? root.folderData.doubleClickToLaunch : false
+        iconTone: root.folderData ? root.folderData.iconTone : "original"
+        labelColor: root.folderData && root.folderData.backgroundStyle === "white"
+                    ? "#202020" : "white"
+        lightTheme: root.lightTheme
+        frostedGlassEnabled: root.frostedGlassEnabled
+        surfaceColor: folder.color
+        surfaceRadius: folder.radius
+        surfaceBorderWidth: folder.border.width
+        surfaceBorderColor: folder.border.color
+        showInnerBorder: !root.frostedGlassEnabled
+                         && root.currentBorderStyle === "double"
+        innerBorderColor: {
+            let opacity = root.folderData ? root.folderData.borderOpacity : 1.0;
+            return root.lightTheme ? Qt.rgba(1, 1, 1, 0.13 * opacity)
+                                   : Qt.rgba(1, 1, 1, 0.09 * opacity);
+        }
+
+        onCollapseRequested: root.overflowExpanded = false
+        onContextMenuStateChanged: function(open) {
+            root.iconContextMenuOpen = open;
+        }
+    }
+
+    FolderOverflowTransitionWindow {
+        id: overflowTransition
+        folderData: root.folderData
+        startIndex: root.compactVisibleCount
+        onSourceHandoffReady: function(expanding) {
+            if (expanding)
+                root.overflowPreviewOpacity = 0;
+        }
+        onHandoffReady: function(expanded) {
+            if (!expanded)
+                root.overflowPreviewOpacity = 1;
+            root.overflowTransitionActive = false;
         }
     }
 
@@ -638,7 +688,9 @@ Window {
         z: 1001
         enabled: !root.folderData || !root.folderData.lockPosition
 
-        width: parent.width
+        x: folder.x
+        y: folder.y
+        width: folder.width
 
         height: root.showFolderHeader ? 46 : Math.min(16, root.layoutEdgePadding)
 
@@ -702,7 +754,8 @@ Window {
     // ====== 关闭时持久化窗口位置 ======
     onClosing: function () {
         if (root.folderData) {
-            root.folderData.setWindowPosition(root.x, root.y);
+            root.folderData.setWindowPosition(root.x + folder.x,
+                                              root.y + folder.y);
         }
         if (typeof folderManager !== 'undefined') {
             folderManager.save();

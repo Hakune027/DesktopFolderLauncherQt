@@ -73,6 +73,12 @@ qt_add_qml_module(
 
         qml/FolderWindow.qml
 
+        qml/FolderOverflowPanel.qml
+
+        qml/FolderOverflowWindow.qml
+
+        qml/FolderOverflowTransitionWindow.qml
+
         qml/AppIcon.qml
 
         qml/SettingsWindow.qml

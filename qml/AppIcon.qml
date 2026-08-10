@@ -28,8 +28,11 @@ Item {
     property real layoutOffsetY: 0
     property bool draggable: true
     property bool doubleClickToLaunch: false
+    property real layoutOpacity: 1.0
+    property bool animateLayoutOpacity: true
     readonly property bool contextMenuOpen: contextMenu.visible
     property real entryScale: 0.88
+    property real entryOpacity: 0.0
 
     // 信号: 由 FolderWindow 处理
     signal requestMove(int index, int x, int y)
@@ -46,14 +49,19 @@ Item {
                         : Math.floor(layoutIndex / Math.max(1, layoutColumns)) * verticalCellSize) + layoutOffsetY
                      : (item ? item.y : 0)
 
-    opacity: 0
+    opacity: entryOpacity * layoutOpacity
 
     Component.onCompleted: enterAnimation.start()
 
     ParallelAnimation {
         id: enterAnimation
-        NumberAnimation { target: appIcon; property: "opacity"; to: 1; duration: 220; easing.type: Easing.OutCubic }
+        NumberAnimation { target: appIcon; property: "entryOpacity"; to: 1; duration: 220; easing.type: Easing.OutCubic }
         NumberAnimation { target: appIcon; property: "entryScale"; to: 1; duration: 260; easing.type: Easing.OutBack }
+    }
+
+    Behavior on layoutOpacity {
+        enabled: appIcon.animateLayoutOpacity
+        NumberAnimation { duration: 220; easing.type: Easing.OutCubic }
     }
 
     // 拖动时置于顶层

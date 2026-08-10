@@ -1,0 +1,130 @@
+import QtQuick
+import QtQuick.Window
+
+Window {
+    id: root
+
+    property var folderData
+    property string expansionDirection: "down"
+    property int startIndex: 0
+    property int totalItems: 0
+    property int baseColumns: 1
+    property int baseRows: 1
+    property int iconSize: 64
+    property int cellSize: 100
+    property int verticalCellSize: 100
+    property int edgePadding: 20
+    property bool expanded: false
+    property bool visualExpanded: false
+    property bool sharedTransitionActive: false
+    property int sharedTransitionCount: 0
+    property bool showIconNames: true
+    property bool showIconBorder: false
+    property bool doubleClickToLaunch: false
+    property string iconTone: "original"
+    property color labelColor: "white"
+    property bool lightTheme: false
+    property bool frostedGlassEnabled: false
+    property color surfaceColor: "transparent"
+    property int surfaceRadius: 0
+    property int surfaceBorderWidth: 0
+    property color surfaceBorderColor: "transparent"
+    property bool showInnerBorder: false
+    property color innerBorderColor: "transparent"
+    property real revealProgress: expanded ? 1 : 0
+
+    signal collapseRequested()
+    signal contextMenuStateChanged(bool open)
+
+    function iconRectForIndex(globalIndex) {
+        let slot = panel.slotForIndex(globalIndex);
+        let iconMargin = root.showIconBorder
+                ? Math.max(6, root.iconSize * 0.13)
+                : Math.max(2, root.iconSize * 0.04);
+        return {
+            "x": root.x + root.edgePadding
+                 + (slot % panel.panelColumns) * root.cellSize + iconMargin,
+            "y": root.y + root.edgePadding
+                 + Math.floor(slot / panel.panelColumns) * root.verticalCellSize
+                 + iconMargin,
+            "width": root.iconSize - iconMargin * 2,
+            "height": root.iconSize - iconMargin * 2
+        };
+    }
+
+    width: panel.width
+    height: panel.height
+    visible: visualExpanded && totalItems > startIndex
+    color: "transparent"
+    flags: Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
+           | Qt.WindowDoesNotAcceptFocus
+
+    Behavior on revealProgress {
+        NumberAnimation {
+            duration: 310
+            easing.type: Easing.OutCubic
+        }
+    }
+
+    FolderOverflowPanel {
+        id: panel
+        folderData: root.folderData
+        expansionDirection: root.expansionDirection
+        startIndex: root.startIndex
+        totalItems: root.totalItems
+        baseColumns: root.baseColumns
+        baseRows: root.baseRows
+        iconSize: root.iconSize
+        cellSize: root.cellSize
+        verticalCellSize: root.verticalCellSize
+        edgePadding: root.edgePadding
+        expanded: root.expanded
+        visualExpanded: root.visualExpanded
+        sharedTransitionActive: root.sharedTransitionActive
+        sharedTransitionCount: root.sharedTransitionCount
+        showIconNames: root.showIconNames
+        showIconBorder: root.showIconBorder
+        doubleClickToLaunch: root.doubleClickToLaunch
+        iconTone: root.iconTone
+        labelColor: root.labelColor
+        lightTheme: root.lightTheme
+        surfaceColor: root.surfaceColor
+        surfaceRadius: root.surfaceRadius
+        surfaceBorderWidth: root.surfaceBorderWidth
+        surfaceBorderColor: root.surfaceBorderColor
+        showInnerBorder: root.showInnerBorder
+        innerBorderColor: root.innerBorderColor
+        opacity: root.revealProgress
+        transform: Scale {
+            origin.x: root.expansionDirection === "left" ? panel.width
+                      : root.expansionDirection === "right" ? 0 : panel.width / 2
+            origin.y: root.expansionDirection === "up" ? panel.height
+                      : root.expansionDirection === "down" ? 0 : panel.height / 2
+            xScale: root.expansionDirection === "left"
+                    || root.expansionDirection === "right"
+                    ? 0.96 + root.revealProgress * 0.04 : 1
+            yScale: root.expansionDirection === "up"
+                    || root.expansionDirection === "down"
+                    ? 0.96 + root.revealProgress * 0.04 : 1
+        }
+
+        onCollapseRequested: root.collapseRequested()
+        onContextMenuStateChanged: function(open) {
+            root.contextMenuStateChanged(open);
+        }
+    }
+
+    onVisibleChanged: {
+        if (typeof windowEffects === "undefined")
+            return;
+        if (visible) {
+            Qt.callLater(function() {
+                windowEffects.applyFrostedGlass(root, root.frostedGlassEnabled,
+                                                root.lightTheme, false);
+                windowEffects.raiseInDesktopLayer(root);
+            });
+        } else {
+            windowEffects.applyFrostedGlass(root, false, root.lightTheme, false);
+        }
+    }
+}
