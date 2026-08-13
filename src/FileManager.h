@@ -75,6 +75,8 @@ private:
     QString m_folderId;
 
     QString m_folderName;
+    QString m_dataPath;
+    QString m_legacyDataPath;
     int m_horizontalGridSize = 100;
     int m_verticalGridSize = 100;
     int m_gridColumns = 3;

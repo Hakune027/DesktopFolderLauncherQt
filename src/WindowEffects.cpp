@@ -44,6 +44,14 @@ constexpr DWORD DwmSystemBackdropNone = 1;
 constexpr DWORD DwmSystemBackdropMainWindow = 2;
 constexpr DWORD DwmSystemBackdropTransientWindow = 3;
 constexpr DWORD DwmSystemBackdropTabbedWindow = 4;
+
+SetWindowCompositionAttributeFunction setWindowCompositionAttribute()
+{
+    static const auto function = reinterpret_cast<SetWindowCompositionAttributeFunction>(
+        GetProcAddress(GetModuleHandleW(L"user32.dll"),
+                       "SetWindowCompositionAttribute"));
+    return function;
+}
 }
 #endif
 
@@ -185,9 +193,7 @@ bool WindowEffects::applyFrostedGlass(QWindow *window, bool enabled,
     if (!window)
         return false;
     HWND hwnd = reinterpret_cast<HWND>(window->winId());
-    HMODULE user32 = GetModuleHandleW(L"user32.dll");
-    auto setCompositionAttribute = reinterpret_cast<SetWindowCompositionAttributeFunction>(
-        GetProcAddress(user32, "SetWindowCompositionAttribute"));
+    const auto setCompositionAttribute = setWindowCompositionAttribute();
     if (!setCompositionAttribute)
         return false;
 

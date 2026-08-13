@@ -165,6 +165,8 @@ QHash<int, QByteArray> FolderManager::roleNames() const { return {{FolderRole, "
 
 QString FolderManager::configPath() const
 {
+    if (!m_configPath.isEmpty())
+        return m_configPath;
 
     QString dir = qEnvironmentVariable("DESK_FOLDER_DATA_DIR");
     if (dir.isEmpty())
@@ -172,26 +174,29 @@ QString FolderManager::configPath() const
 
     const QString configDir = QDir(dir).filePath(QStringLiteral("config"));
     QDir().mkpath(configDir);
-    const QString path = QDir(configDir).filePath(QStringLiteral("folders.json"));
+    m_configPath = QDir(configDir).filePath(QStringLiteral("folders.json"));
     const QString legacyPath = QDir(dir).filePath(QStringLiteral("folders_config.json"));
-    if (!QFile::exists(path) && QFile::exists(legacyPath)) {
-        if (!QFile::rename(legacyPath, path))
-            QFile::copy(legacyPath, path);
+    if (!QFile::exists(m_configPath) && QFile::exists(legacyPath)) {
+        if (!QFile::rename(legacyPath, m_configPath))
+            QFile::copy(legacyPath, m_configPath);
     }
-    return path;
+    return m_configPath;
 }
 
 QString FolderManager::defaultsPath() const
 {
-    const QString path = QFileInfo(configPath()).dir().filePath(QStringLiteral("defaults.json"));
+    if (!m_defaultsPath.isEmpty())
+        return m_defaultsPath;
+
+    m_defaultsPath = QFileInfo(configPath()).dir().filePath(QStringLiteral("defaults.json"));
     QDir rootDirectory = QFileInfo(configPath()).dir();
     rootDirectory.cdUp();
     const QString legacyPath = rootDirectory.filePath(QStringLiteral("folder_defaults.json"));
-    if (!QFile::exists(path) && QFile::exists(legacyPath)) {
-        if (!QFile::rename(legacyPath, path))
-            QFile::copy(legacyPath, path);
+    if (!QFile::exists(m_defaultsPath) && QFile::exists(legacyPath)) {
+        if (!QFile::rename(legacyPath, m_defaultsPath))
+            QFile::copy(legacyPath, m_defaultsPath);
     }
-    return path;
+    return m_defaultsPath;
 }
 
 void FolderManager::loadDefaults()

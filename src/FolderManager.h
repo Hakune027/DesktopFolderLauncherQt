@@ -94,6 +94,8 @@ private:
     bool m_dirty = false;
     bool m_defaultsDirty = false;
     class QTimer *m_defaultsSaveTimer = nullptr;
+    mutable QString m_configPath;
+    mutable QString m_defaultsPath;
 };
 
 #endif

@@ -15,8 +15,26 @@
 #include <shobjidl.h>
 #endif
 
-#ifdef Q_OS_WIN
 namespace {
+const QString &iconCachePath()
+{
+    static const QString path = [] {
+        const QString cachePath = QStandardPaths::writableLocation(
+            QStandardPaths::CacheLocation);
+        if (!cachePath.isEmpty())
+            QDir().mkpath(cachePath);
+        return cachePath;
+    }();
+    return path;
+}
+
+QFileIconProvider &fileIconProvider()
+{
+    static QFileIconProvider provider;
+    return provider;
+}
+
+#ifdef Q_OS_WIN
 QIcon iconFromHandle(HICON handle)
 {
     if (!handle)
@@ -74,29 +92,25 @@ QIcon shellIconWithoutOverlay(const QFileInfo &fileInfo)
         return iconFromHandle(shellInfo.hIcon);
     return {};
 }
-}
 #endif
+}
 
 QString IconProvider::getIcon(const QString &filePath)
 {
-    QFileInfo info(filePath);
+    const QFileInfo info(filePath);
+    const QString &cachePath = iconCachePath();
+    if (cachePath.isEmpty())
+        return {};
 
-    QString cachePath =
-        QStandardPaths::writableLocation(
-            QStandardPaths::CacheLocation);
-
-    QDir dir(cachePath);
-
-    if (!dir.exists())
-    {
-        dir.mkpath(".");
-    }
-
+    QByteArray cacheIdentity = info.canonicalFilePath().toUtf8();
+    cacheIdentity.reserve(cacheIdentity.size() + 64);
+    cacheIdentity.prepend(QByteArrayLiteral("high-resolution-icon-v3|"));
+    cacheIdentity.append(QByteArray::number(info.lastModified().toMSecsSinceEpoch()));
     const QByteArray cacheKey = QCryptographicHash::hash(
-        QByteArrayLiteral("high-resolution-icon-v3|") + info.canonicalFilePath().toUtf8()
-            + QByteArray::number(info.lastModified().toMSecsSinceEpoch()),
+        cacheIdentity,
         QCryptographicHash::Sha256).toHex();
-    QString savePath = cachePath + "/" + QString::fromLatin1(cacheKey) + ".png";
+    const QString savePath = QDir(cachePath).filePath(
+        QString::fromLatin1(cacheKey) + QStringLiteral(".png"));
 
     if (QFileInfo::exists(savePath))
         return QUrl::fromLocalFile(savePath).toString();
@@ -105,10 +119,8 @@ QString IconProvider::getIcon(const QString &filePath)
 #ifdef Q_OS_WIN
     icon = shellIconWithoutOverlay(info);
 #endif
-    if (icon.isNull()) {
-        QFileIconProvider provider;
-        icon = provider.icon(info);
-    }
+    if (icon.isNull())
+        icon = fileIconProvider().icon(info);
 
     if (icon.isNull() || !icon.pixmap(256, 256).save(savePath))
         return QString();
@@ -123,8 +135,7 @@ bool IconProvider::removeCachedIcon(const QString &iconUrl)
     if (localPath.isEmpty())
         return false;
 
-    const QString cacheRoot = QDir::cleanPath(
-        QStandardPaths::writableLocation(QStandardPaths::CacheLocation));
+    const QString cacheRoot = QDir::cleanPath(iconCachePath());
     const QString iconPath = QDir::cleanPath(QFileInfo(localPath).absoluteFilePath());
     const QString cachePrefix = cacheRoot + QDir::separator();
 

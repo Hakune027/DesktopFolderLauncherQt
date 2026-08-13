@@ -10,6 +10,7 @@
 #include <QFile>
 #include <QDir>
 #include <QPoint>
+#include <QSet>
 #include <QVector>
 
 #include <QStandardPaths>
@@ -152,8 +153,12 @@ void FileManager::setFolderInfo(
     const QString &folderId,
     const QString &folderName)
 {
+    if (m_folderId == folderId && m_folderName == folderName)
+        return;
     m_folderId = folderId;
     m_folderName = folderName;
+    m_dataPath.clear();
+    m_legacyDataPath.clear();
 }
 
 void FileManager::setGridLayout(int horizontalGridSize, int verticalGridSize,
@@ -222,6 +227,8 @@ void FileManager::compactItems()
 
 QString FileManager::dataPath()
 {
+    if (!m_dataPath.isEmpty())
+        return m_dataPath;
 
     QString dir = qEnvironmentVariable("DESK_FOLDER_DATA_DIR");
     if (dir.isEmpty())
@@ -232,14 +239,20 @@ QString FileManager::dataPath()
 
     if (m_folderId.isEmpty())
     {
-        return QDir(folderDir).filePath(QStringLiteral("legacy.json"));
+        m_dataPath = QDir(folderDir).filePath(QStringLiteral("legacy.json"));
+    }
+    else
+    {
+        m_dataPath = QDir(folderDir).filePath(m_folderId + QStringLiteral(".json"));
     }
 
-    return QDir(folderDir).filePath(m_folderId + QStringLiteral(".json"));
+    return m_dataPath;
 }
 
 QString FileManager::legacyDataPath()
 {
+    if (!m_legacyDataPath.isEmpty())
+        return m_legacyDataPath;
 
     QString dir = qEnvironmentVariable("DESK_FOLDER_DATA_DIR");
     if (dir.isEmpty())
@@ -251,9 +264,10 @@ QString FileManager::legacyDataPath()
     }
 
     const QString oldIdPath = QDir(dir).filePath(m_folderId + QStringLiteral(".json"));
-    if (!m_folderId.isEmpty() && QFile::exists(oldIdPath))
-        return oldIdPath;
-    return QDir(dir).filePath(m_folderName + QStringLiteral(".json"));
+    m_legacyDataPath = !m_folderId.isEmpty() && QFile::exists(oldIdPath)
+        ? oldIdPath
+        : QDir(dir).filePath(m_folderName + QStringLiteral(".json"));
+    return m_legacyDataPath;
 }
 
 void FileManager::addFile(QString path)
@@ -293,25 +307,22 @@ void FileManager::addFile(QString path)
 
     // 自动找一个空闲网格位置
     const int maxCols = m_gridColumns;
+    QSet<QPoint> occupiedPositions;
+    occupiedPositions.reserve(m_items.size());
+    for (const AppItem *existing : std::as_const(m_items)) {
+        if (existing)
+            occupiedPositions.insert(QPoint(existing->x(), existing->y()));
+    }
     int newX = 0, newY = 0;
     bool found = false;
 
     for (int row = 0; !found; row++) {
         for (int col = 0; col < maxCols; col++) {
-            int gx = col * m_horizontalGridSize;
-            int gy = row * m_verticalGridSize;
-            bool occupied = false;
-            for (AppItem *existing : m_items) {
-                if (existing &&
-                    existing->x() == gx &&
-                    existing->y() == gy) {
-                    occupied = true;
-                    break;
-                }
-            }
-            if (!occupied) {
-                newX = gx;
-                newY = gy;
+            const QPoint candidate(col * m_horizontalGridSize,
+                                   row * m_verticalGridSize);
+            if (!occupiedPositions.contains(candidate)) {
+                newX = candidate.x();
+                newY = candidate.y();
                 found = true;
                 break;
             }
@@ -463,12 +474,13 @@ void FileManager::load()
         doc.array();
 
     // 跟踪已占用位置，解决冲突
-    QList<QPoint> occupied;
+    QSet<QPoint> occupied;
+    occupied.reserve(array.size());
     const int maxCols = m_gridColumns;
 
     bool repairedData = false;
     beginResetModel();
-    for (auto value : array)
+    for (const QJsonValue &value : array)
     {
 
         QJsonObject obj =
@@ -504,14 +516,14 @@ void FileManager::load()
                     if (!occupied.contains(candidate)) {
                         x = candidate.x();
                         y = candidate.y();
-                        occupied.append(candidate);
+                        occupied.insert(candidate);
                         found = true;
                         break;
                     }
                 }
             }
         } else {
-            occupied.append(pos);
+            occupied.insert(pos);
         }
 
         auto item =
