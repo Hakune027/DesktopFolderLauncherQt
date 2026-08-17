@@ -8,6 +8,7 @@ Window {
     property string expansionDirection: "down"
     property int startIndex: 0
     property int totalItems: 0
+    property int itemsRevision: 0
     property int baseColumns: 1
     property int baseRows: 1
     property int iconSize: 64
@@ -35,6 +36,38 @@ Window {
 
     signal collapseRequested()
     signal contextMenuStateChanged(bool open)
+    signal iconDragStarted(int globalIndex)
+
+    function indexAtGlobalPosition(globalX, globalY) {
+        if (!root.visualExpanded)
+            return -1;
+        let localX = globalX - root.x - root.edgePadding;
+        let localY = globalY - root.y - root.edgePadding;
+        if (localX < 0 || localY < 0
+                || localX >= panel.gridWidth || localY >= panel.gridHeight)
+            return -1;
+
+        let column = Math.floor(localX / root.cellSize);
+        let row = Math.floor(localY / root.verticalCellSize);
+        if (column < 0 || column >= panel.panelColumns
+                || row < 0 || row >= panel.panelRows)
+            return -1;
+
+        let offset;
+        if (root.expansionDirection === "up")
+            offset = (panel.panelRows - 1 - row) * panel.panelColumns + column;
+        else if (root.expansionDirection === "left")
+            offset = (panel.panelColumns - 1 - column) * panel.panelRows + row;
+        else if (root.expansionDirection === "right")
+            offset = column * panel.panelRows + row;
+        else
+            offset = row * panel.panelColumns + column;
+
+        // The last row/column can contain unused cells. Treat them as an
+        // append-to-overflow target instead of rejecting an otherwise valid
+        // drop inside the expanded panel.
+        return Math.min(root.totalItems - 1, root.startIndex + offset);
+    }
 
     function iconRectForIndex(globalIndex) {
         let slot = panel.slotForIndex(globalIndex);
@@ -76,6 +109,7 @@ Window {
         expansionDirection: root.expansionDirection
         startIndex: root.startIndex
         totalItems: root.totalItems
+        itemsRevision: root.itemsRevision
         baseColumns: root.baseColumns
         baseRows: root.baseRows
         iconSize: root.iconSize
@@ -117,6 +151,9 @@ Window {
         onCollapseRequested: root.collapseRequested()
         onContextMenuStateChanged: function(open) {
             root.contextMenuStateChanged(open);
+        }
+        onIconDragStarted: function(globalIndex) {
+            root.iconDragStarted(globalIndex);
         }
     }
 

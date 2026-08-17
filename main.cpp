@@ -16,6 +16,7 @@
 #include "src/DropHandler.h"
 #include "src/WindowEffects.h"
 #include "src/AppController.h"
+#include "src/DragController.h"
 
 int main(int argc, char *argv[])
 {
@@ -49,6 +50,7 @@ int main(int argc, char *argv[])
     DropHandler *dropHandler = new DropHandler(&app);
     WindowEffects windowEffects;
     AppController appController;
+    DragController dragController;
 
     QQmlApplicationEngine engine;
 
@@ -64,6 +66,7 @@ int main(int argc, char *argv[])
 
     engine.rootContext()->setContextProperty("windowEffects", &windowEffects);
     engine.rootContext()->setContextProperty("appController", &appController);
+    engine.rootContext()->setContextProperty("dragController", &dragController);
 
     engine.loadFromModule(
         "DesktopFolderLauncher",

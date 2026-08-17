@@ -7,6 +7,7 @@ Rectangle {
     property string expansionDirection: "down"
     property int startIndex: 0
     property int totalItems: 0
+    property int itemsRevision: 0
     property int baseColumns: 1
     property int baseRows: 1
     property int iconSize: 64
@@ -47,6 +48,7 @@ Rectangle {
 
     signal collapseRequested()
     signal contextMenuStateChanged(bool open)
+    signal iconDragStarted(int globalIndex)
 
     onExpandedChanged: {
         if (expanded) {
@@ -146,15 +148,20 @@ Rectangle {
         height: panel.gridHeight
 
         Repeater {
-            model: panel.folderData ? panel.folderData.items : null
+            // Do not keep a second, hidden AppIcon tree alive while the
+            // overflow window is collapsed.
+            model: panel.visualExpanded ? panel.overflowCount : 0
 
             delegate: AppIcon {
-                readonly property bool sharedTransitionIcon: index >= panel.startIndex
-                                                                && index < panel.startIndex
-                                                                           + panel.sharedTransitionCount
-                item: model.item
-                itemIndex: index
-                visible: index >= panel.startIndex
+                readonly property int globalIndex: panel.startIndex + index
+                readonly property bool sharedTransitionIcon:
+                    index < panel.sharedTransitionCount
+                item: {
+                    panel.itemsRevision;
+                    return panel.folderData
+                            ? panel.folderData.items.itemAt(globalIndex) : null;
+                }
+                itemIndex: globalIndex
                 layoutOpacity: sharedTransitionIcon
                                ? (panel.expanded && !panel.sharedTransitionActive ? 1 : 0)
                                : panel.secondaryIconsOpacity
@@ -168,11 +175,13 @@ Rectangle {
                 showIconBorder: panel.showIconBorder
                 iconTone: panel.iconTone
                 indexedLayout: true
-                layoutIndex: panel.slotForIndex(index)
+                layoutIndex: panel.slotForIndex(globalIndex)
                 layoutColumns: panel.panelColumns
                 layoutRows: panel.panelRows
                 horizontalLayout: false
                 draggable: true
+                globalDragTracking: true
+                animateEntry: false
                 doubleClickToLaunch: panel.doubleClickToLaunch
 
                 onContextMenuOpenChanged: panel.contextMenuStateChanged(contextMenuOpen)
@@ -185,14 +194,8 @@ Rectangle {
                     if (panel.folderData)
                         panel.folderData.removeFile(globalIndex);
                 }
-                onRequestMove: function(globalIndex, x, y) {
-                    if (!panel.folderData)
-                        return;
-                    let targetIndex = panel.indexForPosition(x, y);
-                    if (targetIndex >= panel.startIndex
-                            && targetIndex < panel.totalItems
-                            && targetIndex !== globalIndex)
-                        panel.folderData.moveItem(globalIndex, targetIndex);
+                onDragStarted: function(globalIndex) {
+                    panel.iconDragStarted(globalIndex);
                 }
             }
         }

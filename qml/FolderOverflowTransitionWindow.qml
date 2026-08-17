@@ -86,8 +86,8 @@ Window {
             Image {
                 anchors.fill: parent
                 source: parent.overflowItem ? parent.overflowItem.icon : ""
-                sourceSize.width: 192
-                sourceSize.height: 192
+                sourceSize.width: Math.min(128, Math.max(64, parent.width * 2))
+                sourceSize.height: Math.min(128, Math.max(64, parent.height * 2))
                 fillMode: Image.PreserveAspectFit
                 smooth: true
                 mipmap: true

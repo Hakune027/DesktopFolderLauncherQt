@@ -58,6 +58,9 @@ qt_add_executable(
 
     src/AppController.cpp
     src/AppController.h
+
+    src/DragController.cpp
+    src/DragController.h
 )
 
 qt_add_qml_module(

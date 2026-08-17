@@ -109,9 +109,66 @@ Window {
     property int totalItems: folderData ? folderData.itemCount : 0
     property bool hasOverflow: overflowEnabled && totalItems > compactVisibleCount
     property int overflowItemCount: Math.max(0, totalItems - compactVisibleCount)
+    readonly property int transitionIconCount: Math.min(12, overflowItemCount)
     property int collapsedSlots: Math.min(totalItems, compactVisibleCount) + (hasOverflow ? 1 : 0)
     function compactSlotForIndex(index) {
         return index >= overflowClusterSlot ? index + 1 : index;
+    }
+    function compactIndexAtGlobalPosition(globalX, globalY) {
+        let localX = globalX - root.x - root.layoutEdgePadding;
+        let localY = globalY - root.y - root.layoutHeaderHeight
+                     - root.layoutEdgePadding;
+        if (localX < 0 || localY < 0
+                || localX >= root.baseGridWidth
+                || localY >= root.baseGridHeight)
+            return -1;
+
+        let column = Math.floor(localX / root.layoutCellSize);
+        let row = Math.floor(localY / root.layoutVerticalCellSize);
+        if (column < 0 || column >= root.configuredColumns
+                || row < 0 || row >= root.configuredRows)
+            return -1;
+
+        let targetSlot = row * root.configuredColumns + column;
+        for (let candidate = 0;
+             candidate < root.compactVisibleCount; ++candidate) {
+            if (root.compactSlotForIndex(candidate) === targetSlot)
+                return candidate;
+        }
+        return -1;
+    }
+    function overflowClusterContainsGlobalPosition(globalX, globalY) {
+        let clusterX = root.x + root.layoutEdgePadding + overflowCluster.x;
+        let clusterY = root.y + root.layoutHeaderHeight
+                       + root.layoutEdgePadding + overflowCluster.y;
+        return globalX >= clusterX && globalX < clusterX + overflowCluster.width
+                && globalY >= clusterY && globalY < clusterY + overflowCluster.height;
+    }
+    function finishCompactDrag(index, globalX, globalY) {
+        if (!root.folderData || index < 0 || index >= root.totalItems)
+            return;
+
+        let targetIndex = overflowPanel.indexAtGlobalPosition(globalX, globalY);
+        if (targetIndex < root.compactVisibleCount
+                && root.overflowClusterContainsGlobalPosition(globalX, globalY))
+            targetIndex = root.compactVisibleCount;
+        else if (targetIndex < root.compactVisibleCount)
+            targetIndex = root.compactIndexAtGlobalPosition(globalX, globalY);
+        if (targetIndex >= 0 && targetIndex < root.totalItems
+                && targetIndex !== index)
+            root.folderData.moveItem(index, targetIndex);
+    }
+    function finishOverflowDrag(index, globalX, globalY) {
+        if (!root.folderData || index < root.compactVisibleCount
+                || index >= root.totalItems)
+            return;
+
+        let targetIndex = root.compactIndexAtGlobalPosition(globalX, globalY);
+        if (targetIndex < 0)
+            targetIndex = overflowPanel.indexAtGlobalPosition(globalX, globalY);
+        if (targetIndex >= 0 && targetIndex < root.totalItems
+                && targetIndex !== index)
+            root.folderData.moveItem(index, targetIndex);
     }
     function playOverflowTransition(expanding) {
         if (!root.folderData || root.folderData.overflowCover !== ""
@@ -126,7 +183,7 @@ Window {
         let clusterScreenX = root.x + root.layoutEdgePadding + overflowCluster.x;
         let clusterScreenY = root.y + root.layoutHeaderHeight
                              + root.layoutEdgePadding + overflowCluster.y;
-        let count = root.overflowItemCount;
+        let count = root.transitionIconCount;
         for (let i = 0; i < count; ++i) {
             let previewSlot = i % 4;
             let layer = Math.floor(i / 4);
@@ -279,6 +336,19 @@ Window {
         target: root.folderData
         function onItemsChanged() {
             root.overflowPreviewRevision++;
+        }
+    }
+
+    Connections {
+        target: dragController
+        function onDragFinished(folderData, itemIndex, fromOverflow,
+                                globalX, globalY) {
+            if (folderData !== root.folderData)
+                return;
+            if (fromOverflow)
+                root.finishOverflowDrag(itemIndex, globalX, globalY);
+            else
+                root.finishCompactDrag(itemIndex, globalX, globalY);
         }
     }
 
@@ -452,10 +522,20 @@ Window {
             height: root.baseGridHeight
 
             Repeater {
-                model: folderData ? folderData.items : null
+                // In overflow mode only the compact segment belongs to this
+                // window. The expanded segment is instantiated on demand in
+                // FolderOverflowPanel instead of remaining hidden here.
+                model: !root.folderData ? 0
+                       : root.overflowEnabled
+                         ? Math.min(root.totalItems, root.compactVisibleCount)
+                         : root.totalItems
 
                 delegate: AppIcon {
-                    item: model.item
+                    item: {
+                        root.overflowPreviewRevision;
+                        return root.folderData
+                                ? root.folderData.items.itemAt(index) : null;
+                    }
                     iconSize: root.folderData ? root.folderData.iconSize : 64
                     cellSize: root.layoutCellSize
                     verticalCellSize: root.layoutVerticalCellSize
@@ -467,7 +547,6 @@ Window {
                     iconTone: root.folderData ? root.folderData.iconTone : "original"
 
                     itemIndex: index
-                    visible: !root.overflowEnabled || index < root.compactVisibleCount
                     indexedLayout: root.overflowEnabled
                     layoutIndex: root.overflowEnabled
                                  ? root.compactSlotForIndex(index)
@@ -476,6 +555,7 @@ Window {
                     layoutRows: root.configuredRows
                     horizontalLayout: false
                     draggable: true
+                    globalDragTracking: root.overflowEnabled
                     doubleClickToLaunch: root.folderData
                                          ? root.folderData.doubleClickToLaunch : false
                     onContextMenuOpenChanged: root.iconContextMenuOpen = contextMenuOpen
@@ -497,28 +577,14 @@ Window {
                         folderData.removeFile(index);
                     }
 
+                    onDragStarted: function(index) {
+                        dragController.beginDrag(root.folderData, index, false);
+                    }
+
                     // 拖拽排序: 交换位置或移动到空位
                     onRequestMove: function (index, x, y) {
-                        if (!root.overflowEnabled) {
+                        if (!root.overflowEnabled)
                             folderData.moveItemToPosition(index, x, y);
-                            return;
-                        }
-
-                        let column = Math.max(0, Math.min(root.configuredColumns - 1,
-                                          Math.round(x / root.layoutCellSize)));
-                        let row = Math.max(0, Math.min(root.configuredRows - 1,
-                                       Math.round(y / root.layoutVerticalCellSize)));
-                        let targetSlot = row * root.configuredColumns + column;
-                        let targetIndex = index;
-                        for (let candidate = 0;
-                             candidate < root.compactVisibleCount; ++candidate) {
-                            if (root.compactSlotForIndex(candidate) === targetSlot) {
-                                targetIndex = candidate;
-                                break;
-                            }
-                        }
-                        if (targetIndex !== index)
-                            folderData.moveItem(index, targetIndex);
                     }
                 }
             }
@@ -577,23 +643,18 @@ Window {
                             id: overflowSourceIcon
                             anchors.fill: parent
                             source: parent.overflowItem ? parent.overflowItem.icon : ""
-                            sourceSize.width: 96
-                            sourceSize.height: 96
+                            asynchronous: true
+                            sourceSize.width: Math.min(64, Math.max(32, parent.width * 2))
+                            sourceSize.height: Math.min(64, Math.max(32, parent.height * 2))
                             fillMode: Image.PreserveAspectFit
                             smooth: true
                             mipmap: true
-                        }
-                        ShaderEffectSource {
-                            id: overflowToneSource
-                            anchors.fill: overflowSourceIcon
-                            sourceItem: overflowSourceIcon
-                            hideSource: root.folderData && root.folderData.iconTone !== "original"
-                            live: root.folderData && root.folderData.iconTone !== "original"
-                            smooth: true
+                            visible: !root.folderData
+                                     || root.folderData.iconTone !== "grayscale"
                         }
                         MultiEffect {
                             anchors.fill: overflowSourceIcon
-                            source: overflowToneSource
+                            source: overflowSourceIcon
                             visible: root.folderData && root.folderData.iconTone === "grayscale"
                             saturation: -1
                         }
@@ -628,6 +689,7 @@ Window {
         expansionDirection: root.visualExpansionDirection
         startIndex: root.compactVisibleCount
         totalItems: root.totalItems
+        itemsRevision: root.overflowPreviewRevision
         baseColumns: root.configuredColumns
         baseRows: root.configuredRows
         iconSize: root.layoutIconSize
@@ -639,7 +701,7 @@ Window {
         sharedTransitionActive: root.overflowTransitionActive
         sharedTransitionCount: root.folderData
                                && root.folderData.overflowCover === ""
-                               ? root.overflowItemCount : 0
+                               ? root.transitionIconCount : 0
         showIconNames: root.showIconLabels
         showIconBorder: root.folderData ? root.folderData.showIconBorder : false
         doubleClickToLaunch: root.folderData
@@ -664,6 +726,9 @@ Window {
         onCollapseRequested: root.overflowExpanded = false
         onContextMenuStateChanged: function(open) {
             root.iconContextMenuOpen = open;
+        }
+        onIconDragStarted: function(globalIndex) {
+            dragController.beginDrag(root.folderData, globalIndex, true);
         }
     }
 
@@ -756,6 +821,7 @@ Window {
 
     // ====== 关闭时持久化窗口位置 ======
     onClosing: function () {
+        dragController.cancelDrag(root.folderData);
         if (root.folderData) {
             root.folderData.setWindowPosition(root.x + folder.x,
                                               root.y + folder.y);

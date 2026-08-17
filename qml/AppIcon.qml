@@ -27,18 +27,42 @@ Item {
     property real layoutOffsetX: 0
     property real layoutOffsetY: 0
     property bool draggable: true
+    property bool globalDragTracking: false
     property bool doubleClickToLaunch: false
+    property bool animateEntry: true
     property real layoutOpacity: 1.0
     property bool animateLayoutOpacity: true
     readonly property bool contextMenuOpen: contextMenu.visible
-    property real entryScale: 0.88
-    property real entryOpacity: 0.0
+    property real entryScale: animateEntry ? 0.88 : 1.0
+    property real entryOpacity: animateEntry ? 0.0 : 1.0
 
     // 信号: 由 FolderWindow 处理
     signal requestMove(int index, int x, int y)
+    signal dragStarted(int index)
     signal openRequest()
     signal openLocationRequest(string path)
     signal removeRequest(int index)
+
+    function restoreLayoutBindings() {
+        // drag.target replaces the original x/y bindings. Restore them after
+        // both a normal release and a cross-window cancellation.
+        appIcon.x = Qt.binding(function() {
+            if (!appIcon.indexedLayout)
+                return appIcon.item ? appIcon.item.x : 0;
+            return (appIcon.horizontalLayout
+                    ? Math.floor(appIcon.layoutIndex / Math.max(1, appIcon.layoutRows)) * appIcon.cellSize
+                    : (appIcon.layoutIndex % Math.max(1, appIcon.layoutColumns)) * appIcon.cellSize)
+                    + appIcon.layoutOffsetX;
+        });
+        appIcon.y = Qt.binding(function() {
+            if (!appIcon.indexedLayout)
+                return appIcon.item ? appIcon.item.y : 0;
+            return (appIcon.horizontalLayout
+                    ? (appIcon.layoutIndex % Math.max(1, appIcon.layoutRows)) * appIcon.verticalCellSize
+                    : Math.floor(appIcon.layoutIndex / Math.max(1, appIcon.layoutColumns)) * appIcon.verticalCellSize)
+                    + appIcon.layoutOffsetY;
+        });
+    }
 
     x: indexedLayout ? (horizontalLayout
                         ? Math.floor(layoutIndex / Math.max(1, layoutRows)) * cellSize
@@ -51,7 +75,10 @@ Item {
 
     opacity: entryOpacity * layoutOpacity
 
-    Component.onCompleted: enterAnimation.start()
+    Component.onCompleted: {
+        if (animateEntry)
+            enterAnimation.start();
+    }
 
     ParallelAnimation {
         id: enterAnimation
@@ -109,27 +136,24 @@ Item {
                              ? Math.max(6, appIcon.iconSize * 0.13)
                              : Math.max(2, appIcon.iconSize * 0.04)
             source: item ? item.icon : ""
+            asynchronous: true
             fillMode: Image.PreserveAspectFit
             smooth: true
             mipmap: true
             sourceSize.width: Math.min(192, Math.max(64, appIcon.iconSize * 2))
             sourceSize.height: Math.min(192, Math.max(64, appIcon.iconSize * 2))
+            visible: appIcon.iconTone !== "grayscale"
         }
 
-        ShaderEffectSource {
-            id: toneSource
+        Loader {
             anchors.fill: sourceIcon
-            sourceItem: sourceIcon
-            hideSource: appIcon.iconTone !== "original"
-            live: appIcon.iconTone !== "original"
-            smooth: true
-        }
-
-        MultiEffect {
-            anchors.fill: sourceIcon
-            source: toneSource
-            visible: appIcon.iconTone === "grayscale"
-            saturation: -1
+            active: appIcon.iconTone === "grayscale"
+            sourceComponent: Component {
+                MultiEffect {
+                    source: sourceIcon
+                    saturation: -1
+                }
+            }
         }
 
     }
@@ -195,6 +219,7 @@ Item {
         // 区分点击与拖拽
         property point pressScenePosition
         property bool wasDragged: false
+        property bool dragSessionStarted: false
 
         onPressed: function (mouse) {
             // 右键按下 → 立即弹出菜单(标准右键行为)
@@ -206,13 +231,19 @@ Item {
             // 左键按下 → 记录起点用于拖拽判断
             pressScenePosition = appIcon.mapToItem(null, mouse.x, mouse.y);
             wasDragged = false;
+            dragSessionStarted = false;
         }
 
         onPositionChanged: function(mouse) {
             let p = appIcon.mapToItem(null, mouse.x, mouse.y);
             if (Math.abs(p.x - pressScenePosition.x) >= 5 ||
-                Math.abs(p.y - pressScenePosition.y) >= 5)
+                    Math.abs(p.y - pressScenePosition.y) >= 5) {
                 wasDragged = true;
+                if (appIcon.globalDragTracking && !dragSessionStarted) {
+                    dragSessionStarted = true;
+                    appIcon.dragStarted(appIcon.itemIndex);
+                }
+            }
         }
 
         onReleased: function (mouse) {
@@ -229,6 +260,14 @@ Item {
             if (!appIcon.draggable)
                 return;
 
+            // Overflow mode is completed by DragController, which observes
+            // the real system button state even if another native window
+            // cancels this MouseArea's grab.
+            if (appIcon.globalDragTracking) {
+                appIcon.restoreLayoutBindings();
+                return;
+            }
+
             // ---- 拖拽结束: 吸附网格 & 触发排序 ----
             let gridSize = appIcon.cellSize;
             let nx = Math.max(0, Math.min(Math.round(appIcon.x / gridSize) * gridSize,
@@ -239,24 +278,12 @@ Item {
             // 先更新 model
             appIcon.requestMove(appIcon.itemIndex, nx, ny);
 
-            // 修复被 drag.target 破坏的绑定。溢出模式使用模型索引布局，
-            // 普通模式使用持久化的自由坐标布局。
-            appIcon.x = Qt.binding(function() {
-                if (!appIcon.indexedLayout)
-                    return appIcon.item ? appIcon.item.x : 0;
-                return (appIcon.horizontalLayout
-                        ? Math.floor(appIcon.layoutIndex / Math.max(1, appIcon.layoutRows)) * appIcon.cellSize
-                        : (appIcon.layoutIndex % Math.max(1, appIcon.layoutColumns)) * appIcon.cellSize)
-                        + appIcon.layoutOffsetX;
-            });
-            appIcon.y = Qt.binding(function() {
-                if (!appIcon.indexedLayout)
-                    return appIcon.item ? appIcon.item.y : 0;
-                return (appIcon.horizontalLayout
-                        ? (appIcon.layoutIndex % Math.max(1, appIcon.layoutRows)) * appIcon.verticalCellSize
-                        : Math.floor(appIcon.layoutIndex / Math.max(1, appIcon.layoutColumns)) * appIcon.verticalCellSize)
-                        + appIcon.layoutOffsetY;
-            });
+            appIcon.restoreLayoutBindings();
+        }
+
+        onCanceled: {
+            if (dragSessionStarted)
+                appIcon.restoreLayoutBindings();
         }
 
         onDoubleClicked: function(mouse) {
