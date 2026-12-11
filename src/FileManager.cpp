@@ -29,6 +29,21 @@
 #endif
 
 namespace {
+bool fileEntryExists(const QString &path)
+{
+    if (path.isEmpty())
+        return false;
+#ifdef Q_OS_WIN
+    // QFileInfo::exists() dereferences .lnk files on Windows and returns false
+    // for PIDL-backed Store app shortcuts or shortcuts with virtual/missing targets.
+    const std::wstring nativePath = QDir::toNativeSeparators(path).toStdWString();
+    if (GetFileAttributesW(nativePath.c_str()) != INVALID_FILE_ATTRIBUTES)
+        return true;
+#endif
+    const QFileInfo info(path);
+    return info.exists() || info.isSymLink();
+}
+
 bool iconIsReferencedByFolderConfig(const QString &iconUrl, const QString &foldersPath)
 {
     const QFileInfoList configs = QDir(foldersPath).entryInfoList(
@@ -286,7 +301,7 @@ void FileManager::addFile(QString path)
     path = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
     QFileInfo info(path);
 
-    if (!info.exists())
+    if (!fileEntryExists(path))
     {
         return;
     }
@@ -329,9 +344,13 @@ void FileManager::addFile(QString path)
         }
     }
 
+    QString displayName = info.isDir() ? info.fileName() : info.completeBaseName();
+    if (displayName.isEmpty())
+        displayName = info.fileName();
+
     auto item =
         new AppItem(
-            info.baseName(),
+            displayName,
             path,
             iconPath,
             this);
@@ -491,7 +510,7 @@ void FileManager::load()
 
         QFileInfo info(path);
 
-        if (!info.exists()) {
+        if (!fileEntryExists(path)) {
             repairedData = true;
             continue;
         }
@@ -526,9 +545,13 @@ void FileManager::load()
             occupied.insert(pos);
         }
 
+        QString displayName = info.isDir() ? info.fileName() : info.completeBaseName();
+        if (displayName.isEmpty())
+            displayName = info.fileName();
+
         auto item =
             new AppItem(
-                info.baseName(),
+                displayName,
                 path,
                 icon,
                 this);
@@ -594,7 +617,7 @@ void FileManager::openLocation(QString path)
 
     QFileInfo info(path);
 
-    if (!info.exists())
+    if (!fileEntryExists(path))
         return;
 
 #ifdef Q_OS_WIN

@@ -39,6 +39,7 @@ constexpr DWORD DwmCaptionColor = 35;
 constexpr DWORD DwmTextColor = 36;
 constexpr DWORD DwmSystemBackdropType = 38;
 constexpr DWORD DwmWindowCornerDefault = 0;
+constexpr DWORD DwmWindowCornerDoNotRound = 1;
 constexpr DWORD DwmWindowCornerRound = 2;
 constexpr DWORD DwmSystemBackdropNone = 1;
 constexpr DWORD DwmSystemBackdropMainWindow = 2;
@@ -109,7 +110,7 @@ void WindowEffects::animateGeometry(QWindow *window, int x, int y,
     animation->setEasingCurve(QEasingCurve::OutCubic);
     const QPointer<QWindow> guardedWindow(window);
     connect(animation, &QVariantAnimation::valueChanged, this,
-            [guardedWindow](const QVariant &value) {
+            [this, guardedWindow](const QVariant &value) {
         if (!guardedWindow)
             return;
         const QRect rect = value.toRect();
@@ -119,6 +120,9 @@ void WindowEffects::animateGeometry(QWindow *window, int x, int y,
         // QWindow performs the native conversion while still applying the
         // complete geometry as one operation.
         guardedWindow->setGeometry(rect);
+        const auto clipIt = m_clipStates.constFind(guardedWindow.data());
+        if (clipIt != m_clipStates.cend() && clipIt->cornerRadius >= 0)
+            updateWindowClip(guardedWindow.data(), clipIt->cornerRadius);
     });
     connect(animation, &QVariantAnimation::finished, this,
             [this, window, animation] {
@@ -128,6 +132,8 @@ void WindowEffects::animateGeometry(QWindow *window, int x, int y,
     });
     connect(window, &QObject::destroyed, animation, [this, window] {
         m_geometryAnimations.remove(window);
+        m_clipStates.remove(window);
+        m_glassStates.remove(window);
     });
     animation->start();
 }
@@ -186,25 +192,105 @@ void WindowEffects::raiseInDesktopLayer(QWindow *window)
 #endif
 }
 
+void WindowEffects::updateWindowClip(QWindow *window, int cornerRadius)
+{
+#ifdef Q_OS_WIN
+    if (!window)
+        return;
+    HWND hwnd = reinterpret_cast<HWND>(window->winId());
+    if (cornerRadius < 0) {
+        const auto it = m_clipStates.constFind(window);
+        if (it == m_clipStates.cend())
+            return;
+        const bool hadRegion = it->physRadius > 0;
+        m_clipStates.remove(window);
+        if (hadRegion)
+            SetWindowRgn(hwnd, nullptr, FALSE);
+        return;
+    }
+
+    const qreal dpr = window->devicePixelRatio();
+    const int width = qMax(1, qRound(window->width() * dpr));
+    const int height = qMax(1, qRound(window->height() * dpr));
+    const int radius = qBound(0, qRound(cornerRadius * dpr), qMin(width, height) / 2);
+
+    const auto it = m_clipStates.constFind(window);
+    if (it != m_clipStates.cend()
+            && it->cornerRadius == cornerRadius
+            && it->physWidth == width
+            && it->physHeight == height
+            && it->physRadius == radius) {
+        return;
+    }
+
+    if (it == m_clipStates.cend()) {
+        connect(window, &QObject::destroyed, this, [this, window] {
+            m_clipStates.remove(window);
+            m_glassStates.remove(window);
+        });
+    }
+    const bool hadRegion = it != m_clipStates.cend() && it->physRadius > 0;
+    m_clipStates.insert(window, ClipState{cornerRadius, width, height, radius});
+
+    if (radius == 0) {
+        if (hadRegion)
+            SetWindowRgn(hwnd, nullptr, FALSE);
+        return;
+    }
+
+    // CreateRoundRectRgn uses exclusive right/bottom coordinates; +1 preserves
+    // the full client rect while clipping the native blur backdrop cleanly.
+    HRGN region = CreateRoundRectRgn(0, 0, width + 1, height + 1,
+                                     radius * 2, radius * 2);
+    if (region && !SetWindowRgn(hwnd, region, FALSE))
+        DeleteObject(region);
+#else
+    Q_UNUSED(window);
+    Q_UNUSED(cornerRadius);
+#endif
+}
+
 bool WindowEffects::applyFrostedGlass(QWindow *window, bool enabled,
-                                      bool lightTheme, bool windowShadow)
+                                      bool lightTheme, bool windowShadow,
+                                      int cornerRadius)
 {
 #ifdef Q_OS_WIN
     if (!window)
         return false;
+
+    const auto prevIt = m_glassStates.constFind(window);
+    if (prevIt != m_glassStates.cend()
+            && prevIt->enabled == enabled
+            && prevIt->lightTheme == lightTheme
+            && prevIt->windowShadow == windowShadow) {
+        if (!windowShadow)
+            updateWindowClip(window, enabled ? qMax(0, cornerRadius) : -1);
+        return true;
+    }
+
+    if (!enabled && prevIt == m_glassStates.cend() && !windowShadow)
+        return true;
+
     HWND hwnd = reinterpret_cast<HWND>(window->winId());
     const auto setCompositionAttribute = setWindowCompositionAttribute();
     if (!setCompositionAttribute)
         return false;
 
+    if (prevIt == m_glassStates.cend()) {
+        connect(window, &QObject::destroyed, this, [this, window] {
+            m_glassStates.remove(window);
+            m_clipStates.remove(window);
+        });
+    }
+    m_glassStates.insert(window, GlassState{enabled, lightTheme, windowShadow});
+
     AccentPolicy policy = {};
     DWORD backdropType = DwmSystemBackdropNone;
     policy.state = enabled ? AccentEnableBlurBehind : AccentDisabled;
     policy.flags = 0;
-    // GradientColor is ABGR. Windows does not expose blur radius, so strength
-    // controls how much of the acrylic blur is revealed through the tint.
-    // Theme tint is rendered by QML and controlled by background opacity.
-    // Keep the native layer almost colorless so blur strength stays separate.
+    // GradientColor is ABGR. Theme tint is rendered by QML and controlled by
+    // background opacity. Keep the native layer almost colorless so blur
+    // strength stays separate.
     const int tintAlpha = enabled ? 1 : 0;
     const DWORD tintColor = lightTheme ? 0x00FFFFFF : 0x00000000;
     policy.gradientColor = (static_cast<DWORD>(tintAlpha) << 24) | tintColor;
@@ -218,8 +304,22 @@ bool WindowEffects::applyFrostedGlass(QWindow *window, bool enabled,
     DwmSetWindowAttribute(hwnd, DwmSystemBackdropType,
                           &backdropType, sizeof(backdropType));
 
-    MARGINS margins = enabled && windowShadow
-            ? MARGINS{-1, -1, -1, -1} : MARGINS{0, 0, 0, 0};
+    if (!windowShadow) {
+        // Frameless desktop cards must not request DWM rounded corners or
+        // frame extension: on Windows 11, DWMWCP_ROUND forces a native drop
+        // shadow and fixed ~8px rounding that conflicts with custom radii.
+        const MARGINS zeroMargins = {0, 0, 0, 0};
+        DwmExtendFrameIntoClientArea(hwnd, &zeroMargins);
+        const DWORD cornerPreference = DwmWindowCornerDoNotRound;
+        DwmSetWindowAttribute(hwnd, DwmWindowCornerPreference,
+                              &cornerPreference, sizeof(cornerPreference));
+        updateWindowClip(window, enabled ? qMax(0, cornerRadius) : -1);
+        return applied;
+    }
+
+    updateWindowClip(window, -1);
+
+    MARGINS margins = enabled ? MARGINS{-1, -1, -1, -1} : MARGINS{0, 0, 0, 0};
     DwmExtendFrameIntoClientArea(hwnd, &margins);
 
     // Keep the native caption visually continuous with the QML surface while
@@ -228,15 +328,10 @@ bool WindowEffects::applyFrostedGlass(QWindow *window, bool enabled,
     DwmSetWindowAttribute(hwnd, DwmUseImmersiveDarkMode,
                           &darkCaption, sizeof(darkCaption));
     constexpr COLORREF defaultCaptionColor = 0xFFFFFFFF;
-    // With the frame extended through the client area, asking DWM for its
-    // default caption material avoids painting a separate solid title strip.
-    // WS_CAPTION itself is retained, so native Windows transitions remain.
     const COLORREF captionColor = enabled
             ? defaultCaptionColor
             : (lightTheme ? RGB(245, 245, 245) : RGB(23, 24, 29));
     const COLORREF textColor = lightTheme ? RGB(24, 24, 24) : RGB(245, 245, 245);
-    // DWMWA_COLOR_NONE removes the bright one-pixel DWM outline. The glass
-    // surface still keeps its system shadow and rounded clipping.
     constexpr COLORREF noBorderColor = 0xFFFFFFFE;
     const COLORREF borderColor = enabled ? noBorderColor : captionColor;
     DwmSetWindowAttribute(hwnd, DwmCaptionColor,
@@ -255,6 +350,7 @@ bool WindowEffects::applyFrostedGlass(QWindow *window, bool enabled,
     Q_UNUSED(enabled);
     Q_UNUSED(lightTheme);
     Q_UNUSED(windowShadow);
+    Q_UNUSED(cornerRadius);
     return false;
 #endif
 }

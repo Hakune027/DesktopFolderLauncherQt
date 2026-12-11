@@ -6,6 +6,7 @@ Window {
 
     property var folderData
     property int startIndex: 0
+    property int itemsRevision: 0
     property var originRects: []
     property var targetRects: []
     property bool expanding: true
@@ -69,9 +70,12 @@ Window {
             required property int index
             readonly property var sourceRect: root.originRects[index]
             readonly property var destinationRect: root.targetRects[index]
-            readonly property var overflowItem: root.folderData
-                                                ? root.folderData.items.itemAt(root.startIndex + index)
-                                                : null
+            readonly property var overflowItem: {
+                root.itemsRevision;
+                return root.folderData
+                        ? root.folderData.items.itemAt(root.startIndex + index)
+                        : null;
+            }
 
             x: sourceRect.x - root.x
                + (destinationRect.x - sourceRect.x) * root.progress
@@ -86,8 +90,10 @@ Window {
             Image {
                 anchors.fill: parent
                 source: parent.overflowItem ? parent.overflowItem.icon : ""
-                sourceSize.width: Math.min(128, Math.max(64, parent.width * 2))
-                sourceSize.height: Math.min(128, Math.max(64, parent.height * 2))
+                // Keep sourceSize fixed to the target size instead of the
+                // animating width/height so Qt does not re-decode PNGs every frame.
+                sourceSize.width: Math.min(128, Math.max(64, Math.round(parent.destinationRect.width * 2)))
+                sourceSize.height: Math.min(128, Math.max(64, Math.round(parent.destinationRect.height * 2)))
                 fillMode: Image.PreserveAspectFit
                 smooth: true
                 mipmap: true

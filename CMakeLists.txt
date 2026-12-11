@@ -142,7 +142,7 @@ target_compile_definitions(DesktopFolderLauncher PRIVATE
 set_target_properties(DesktopFolderLauncher PROPERTIES WIN32_EXECUTABLE TRUE)
 if(WIN32)
     target_sources(DesktopFolderLauncher PRIVATE resources/app.rc)
-    target_link_libraries(DesktopFolderLauncher PRIVATE ole32 shell32 dwmapi)
+    target_link_libraries(DesktopFolderLauncher PRIVATE ole32 shell32 dwmapi gdi32)
 endif()
 
 install(TARGETS DesktopFolderLauncher

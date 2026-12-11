@@ -12,6 +12,17 @@
 #include <shobjidl.h>
 
 namespace {
+bool fileEntryExists(const QString &path)
+{
+    if (path.isEmpty())
+        return false;
+    const std::wstring nativePath = QDir::toNativeSeparators(path).toStdWString();
+    if (GetFileAttributesW(nativePath.c_str()) != INVALID_FILE_ATTRIBUTES)
+        return true;
+    const QFileInfo info(path);
+    return info.exists() || info.isSymLink();
+}
+
 FORMATETC shellIdListFormat()
 {
     FORMATETC format = {};
@@ -52,7 +63,7 @@ QString materializeShellShortcut(PCIDLIST_ABSOLUTE absolute, IShellItem *shellIt
         idListBytes, QCryptographicHash::Sha256).toHex().left(16));
     const QString shortcutPath = QDir(shortcutDirectory).filePath(
         QStringLiteral("%1-%2.lnk").arg(name.left(80), hash));
-    if (QFileInfo::exists(shortcutPath))
+    if (fileEntryExists(shortcutPath))
         return shortcutPath;
 
     IShellLinkW *shellLink = nullptr;
@@ -326,10 +337,12 @@ HRESULT __stdcall DropHandler::DragEnter(
     if (pDataObj->QueryGetData(&fmt) == S_OK
         || pDataObj->QueryGetData(&shellFormat) == S_OK)
     {
+        m_canDrop = true;
         *pdwEffect = DROPEFFECT_COPY;
     }
     else
     {
+        m_canDrop = false;
         *pdwEffect = DROPEFFECT_NONE;
     }
 
@@ -349,12 +362,13 @@ HRESULT __stdcall DropHandler::DragOver(
         return E_INVALIDARG;
     }
 
-    *pdwEffect = DROPEFFECT_COPY;
+    *pdwEffect = m_canDrop ? DROPEFFECT_COPY : DROPEFFECT_NONE;
     return S_OK;
 }
 
 HRESULT __stdcall DropHandler::DragLeave()
 {
+    m_canDrop = false;
     return S_OK;
 }
 
@@ -398,9 +412,11 @@ HRESULT __stdcall DropHandler::Drop(
 
     if (!pDataObj || !pdwEffect)
     {
+        m_canDrop = false;
         return E_INVALIDARG;
     }
 
+    m_canDrop = false;
     QStringList files = extractFilePaths(pDataObj);
 
     if (files.isEmpty())
@@ -497,7 +513,7 @@ QStringList DropHandler::extractFilePaths(IDataObject *pDataObj)
             PWSTR displayName = nullptr;
             if (SUCCEEDED(shellItem->GetDisplayName(SIGDN_FILESYSPATH, &displayName))) {
                 const QString path = QString::fromWCharArray(displayName);
-                if (QFileInfo::exists(path)) {
+                if (fileEntryExists(path)) {
                     result.append(path);
                     itemAdded = true;
                 }

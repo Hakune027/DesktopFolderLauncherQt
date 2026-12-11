@@ -80,6 +80,7 @@ private:
     };
 
     LONG m_refCount = 1;
+    bool m_canDrop = false;
 
     QList<WindowEntry> m_entries;
 

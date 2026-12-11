@@ -28,6 +28,7 @@ Item {
     property real layoutOffsetY: 0
     property bool draggable: true
     property bool globalDragTracking: false
+    property bool globalDragActive: false
     property bool doubleClickToLaunch: false
     property bool animateEntry: true
     property real layoutOpacity: 1.0
@@ -114,7 +115,7 @@ Item {
         height: appIcon.iconSize
 
         // 拖动时半透明
-        opacity: dragArea.drag.active ? 0.82 : 1.0
+        opacity: appIcon.globalDragActive ? 0.25 : (dragArea.drag.active ? 0.82 : 1.0)
         Behavior on opacity {
             NumberAnimation { duration: 150 }
         }
@@ -208,7 +209,7 @@ Item {
         id: dragArea
         anchors.fill: parent
         hoverEnabled: true
-        drag.target: appIcon.draggable ? appIcon : null
+        drag.target: (appIcon.draggable && !appIcon.globalDragTracking) ? appIcon : null
         drag.minimumX: 0
         drag.minimumY: 0
         drag.maximumX: Math.max(0, appIcon.parent.width - appIcon.width)
@@ -235,6 +236,10 @@ Item {
         }
 
         onPositionChanged: function(mouse) {
+            // hoverEnabled is true; ignore plain hover movement when left
+            // button is not held down.
+            if (!(mouse.buttons & Qt.LeftButton))
+                return;
             let p = appIcon.mapToItem(null, mouse.x, mouse.y);
             if (Math.abs(p.x - pressScenePosition.x) >= 5 ||
                     Math.abs(p.y - pressScenePosition.y) >= 5) {
@@ -264,7 +269,7 @@ Item {
             // the real system button state even if another native window
             // cancels this MouseArea's grab.
             if (appIcon.globalDragTracking) {
-                appIcon.restoreLayoutBindings();
+                dragSessionStarted = false;
                 return;
             }
 
@@ -282,8 +287,9 @@ Item {
         }
 
         onCanceled: {
-            if (dragSessionStarted)
+            if (dragSessionStarted && !appIcon.globalDragTracking)
                 appIcon.restoreLayoutBindings();
+            dragSessionStarted = false;
         }
 
         onDoubleClicked: function(mouse) {

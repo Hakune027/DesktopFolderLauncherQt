@@ -35,6 +35,17 @@ QFileIconProvider &fileIconProvider()
 }
 
 #ifdef Q_OS_WIN
+QString expandEnvPath(const wchar_t *rawPath)
+{
+    if (!rawPath || !rawPath[0])
+        return {};
+    wchar_t expanded[MAX_PATH * 2] = {};
+    const DWORD len = ExpandEnvironmentStringsW(rawPath, expanded, MAX_PATH * 2);
+    if (len > 0 && len < MAX_PATH * 2)
+        return QString::fromWCharArray(expanded);
+    return QString::fromWCharArray(rawPath);
+}
+
 QIcon iconFromHandle(HICON handle)
 {
     if (!handle)
@@ -60,13 +71,13 @@ QIcon shellIconWithoutOverlay(const QFileInfo &fileInfo)
                 if (SUCCEEDED(persistFile->Load(linkPath.c_str(), STGM_READ))) {
                     wchar_t iconPath[MAX_PATH] = {};
                     if (SUCCEEDED(shellLink->GetIconLocation(iconPath, MAX_PATH, &iconIndex)) && iconPath[0]) {
-                        iconSource = QString::fromWCharArray(iconPath);
+                        iconSource = expandEnvPath(iconPath);
                     } else {
                         wchar_t targetPath[MAX_PATH] = {};
                         WIN32_FIND_DATAW findData = {};
                         if (SUCCEEDED(shellLink->GetPath(targetPath, MAX_PATH, &findData, SLGP_RAWPATH))
                             && targetPath[0]) {
-                            iconSource = QString::fromWCharArray(targetPath);
+                            iconSource = expandEnvPath(targetPath);
                             iconIndex = 0;
                         }
                     }
@@ -102,7 +113,14 @@ QString IconProvider::getIcon(const QString &filePath)
     if (cachePath.isEmpty())
         return {};
 
-    QByteArray cacheIdentity = info.canonicalFilePath().toUtf8();
+    // For .lnk files, canonicalFilePath() resolves the target and returns an
+    // empty string for PIDL-backed Store app shortcuts. Key on the .lnk path itself.
+    QString identityPath = info.isSymLink()
+        ? QDir::cleanPath(info.absoluteFilePath())
+        : info.canonicalFilePath();
+    if (identityPath.isEmpty())
+        identityPath = QDir::cleanPath(info.absoluteFilePath());
+    QByteArray cacheIdentity = identityPath.toUtf8();
     cacheIdentity.reserve(cacheIdentity.size() + 64);
     cacheIdentity.prepend(QByteArrayLiteral("high-resolution-icon-v3|"));
     cacheIdentity.append(QByteArray::number(info.lastModified().toMSecsSinceEpoch()));

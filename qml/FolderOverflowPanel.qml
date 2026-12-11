@@ -181,6 +181,9 @@ Rectangle {
                 horizontalLayout: false
                 draggable: true
                 globalDragTracking: true
+                globalDragActive: dragController.active
+                                  && dragController.folderData === panel.folderData
+                                  && dragController.itemIndex === globalIndex
                 animateEntry: false
                 doubleClickToLaunch: panel.doubleClickToLaunch
 

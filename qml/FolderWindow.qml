@@ -115,19 +115,21 @@ Window {
         return index >= overflowClusterSlot ? index + 1 : index;
     }
     function compactIndexAtGlobalPosition(globalX, globalY) {
-        let localX = globalX - root.x - root.layoutEdgePadding;
-        let localY = globalY - root.y - root.layoutHeaderHeight
-                     - root.layoutEdgePadding;
-        if (localX < 0 || localY < 0
-                || localX >= root.baseGridWidth
-                || localY >= root.baseGridHeight)
+        if (globalX < root.x || globalY < root.y
+                || globalX >= root.x + root.width
+                || globalY >= root.y + root.height)
             return -1;
 
-        let column = Math.floor(localX / root.layoutCellSize);
-        let row = Math.floor(localY / root.layoutVerticalCellSize);
-        if (column < 0 || column >= root.configuredColumns
-                || row < 0 || row >= root.configuredRows)
-            return -1;
+        let localX = Math.max(0, Math.min(root.baseGridWidth - 1,
+                                          globalX - root.x - root.layoutEdgePadding));
+        let localY = Math.max(0, Math.min(root.baseGridHeight - 1,
+                                          globalY - root.y - root.layoutHeaderHeight
+                                          - root.layoutEdgePadding));
+
+        let column = Math.max(0, Math.min(root.configuredColumns - 1,
+                                          Math.floor(localX / root.layoutCellSize)));
+        let row = Math.max(0, Math.min(root.configuredRows - 1,
+                                       Math.floor(localY / root.layoutVerticalCellSize)));
 
         let targetSlot = row * root.configuredColumns + column;
         for (let candidate = 0;
@@ -224,6 +226,7 @@ Window {
     property color foregroundColor: lightTheme ? "#E6202430" : "#F5FFFFFF"
     property color mutedColor: lightTheme ? "#991A1E28" : "#A8FFFFFF"
     property bool frostedGlassEnabled: folderData && folderData.frostedGlass
+    readonly property int configuredCornerRadius: folderData ? folderData.cornerRadius : 30
     property string currentBorderStyle: folderData ? folderData.borderStyle : "subtle"
 
     width: 1
@@ -263,7 +266,8 @@ Window {
     function applyWindowEffects() {
         if (root.visible && typeof windowEffects !== "undefined")
             windowEffects.applyFrostedGlass(root, root.frostedGlassEnabled,
-                                            root.lightTheme, false);
+                                            root.lightTheme, false,
+                                            root.configuredCornerRadius);
     }
 
     function animateToTargetGeometry() {
@@ -285,6 +289,9 @@ Window {
 
     onFrostedGlassEnabledChanged: Qt.callLater(applyWindowEffects)
     onLightThemeChanged: Qt.callLater(applyWindowEffects)
+    onConfiguredCornerRadiusChanged: if (visible && frostedGlassEnabled) Qt.callLater(applyWindowEffects)
+    onWidthChanged: if (visible && frostedGlassEnabled) Qt.callLater(applyWindowEffects)
+    onHeightChanged: if (visible && frostedGlassEnabled) Qt.callLater(applyWindowEffects)
     onOverflowEnabledChanged: if (!overflowEnabled) overflowExpanded = false
     onHasOverflowChanged: if (!hasOverflow) overflowExpanded = false
     onOverflowExpandedChanged: {
@@ -317,7 +324,7 @@ Window {
             overflowExpanded = false;
     }
     onActiveChanged: {
-        if (!active && overflowExpanded)
+        if (!active && overflowExpanded && !dragController.active)
             desktopCollapseTimer.restart();
     }
 
@@ -325,6 +332,7 @@ Window {
         target: typeof windowEffects !== "undefined" ? windowEffects : null
         function onDesktopClicked() {
             if (root.overflowExpanded
+                    && !dragController.active
                     && !folderContextMenu.visible
                     && !root.iconContextMenuOpen
                     && !root.folderSettingsVisible)
@@ -358,6 +366,7 @@ Window {
         repeat: false
         onTriggered: {
             if (!root.active && root.overflowExpanded
+                    && !dragController.active
                     && !folderContextMenu.visible
                     && !root.iconContextMenuOpen
                     && !root.folderSettingsVisible)
@@ -400,8 +409,7 @@ Window {
         width: root.baseWindowWidth
         height: root.baseWindowHeight
 
-        radius: root.frostedGlassEnabled ? 0
-                                         : (root.folderData ? root.folderData.cornerRadius : 30)
+        radius: root.configuredCornerRadius
 
         color: {
             let configuredOpacity = root.folderData ? root.folderData.backgroundOpacity : 0.8;
@@ -418,7 +426,7 @@ Window {
         }
 
         border.width: {
-            if (root.frostedGlassEnabled || root.currentBorderStyle === "none")
+            if (root.currentBorderStyle === "none")
                 return 0;
             return root.currentBorderStyle === "accent" ? 2 : 1;
         }
@@ -450,7 +458,7 @@ Window {
                 return root.lightTheme ? Qt.rgba(1, 1, 1, 0.13 * opacity)
                                        : Qt.rgba(1, 1, 1, 0.09 * opacity);
             }
-            visible: !root.frostedGlassEnabled && root.currentBorderStyle === "double"
+            visible: root.currentBorderStyle === "double"
         }
 
 
@@ -556,6 +564,9 @@ Window {
                     horizontalLayout: false
                     draggable: true
                     globalDragTracking: root.overflowEnabled
+                    globalDragActive: dragController.active
+                                      && dragController.folderData === root.folderData
+                                      && dragController.itemIndex === index
                     doubleClickToLaunch: root.folderData
                                          ? root.folderData.doubleClickToLaunch : false
                     onContextMenuOpenChanged: root.iconContextMenuOpen = contextMenuOpen
@@ -715,8 +726,7 @@ Window {
         surfaceRadius: folder.radius
         surfaceBorderWidth: folder.border.width
         surfaceBorderColor: folder.border.color
-        showInnerBorder: !root.frostedGlassEnabled
-                         && root.currentBorderStyle === "double"
+        showInnerBorder: root.currentBorderStyle === "double"
         innerBorderColor: {
             let opacity = root.folderData ? root.folderData.borderOpacity : 1.0;
             return root.lightTheme ? Qt.rgba(1, 1, 1, 0.13 * opacity)
@@ -739,6 +749,7 @@ Window {
         transientParent: overflowPanel
         folderData: root.folderData
         startIndex: root.compactVisibleCount
+        itemsRevision: root.overflowPreviewRevision
         onSourceHandoffReady: function(expanding) {
             if (expanding)
                 root.overflowPreviewOpacity = 0;
@@ -747,6 +758,40 @@ Window {
             if (!expanded)
                 root.overflowPreviewOpacity = 1;
             root.overflowTransitionActive = false;
+        }
+    }
+
+    // Floating drag preview that follows the cursor smoothly across the main
+    // folder window, the inter-panel gap, and the overflow window.
+    Window {
+        id: dragGhostWindow
+        readonly property bool showing: dragController.active
+                                        && dragController.folderData === root.folderData
+                                        && dragController.itemIndex >= 0
+        readonly property var draggedItem: showing && root.folderData
+                                           ? root.folderData.items.itemAt(dragController.itemIndex)
+                                           : null
+        visible: showing && draggedItem !== null
+        width: Math.round(root.layoutIconSize * 1.15)
+        height: width
+        x: Math.round(dragController.globalX - width / 2)
+        y: Math.round(dragController.globalY - height / 2)
+        color: "transparent"
+        opacity: 0.9
+        flags: Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
+               | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
+               | Qt.WindowStaysOnTopHint
+
+        Image {
+            anchors.centerIn: parent
+            width: root.layoutIconSize
+            height: root.layoutIconSize
+            source: dragGhostWindow.draggedItem ? dragGhostWindow.draggedItem.icon : ""
+            fillMode: Image.PreserveAspectFit
+            smooth: true
+            mipmap: true
+            sourceSize.width: Math.min(192, Math.max(64, width * 2))
+            sourceSize.height: Math.min(192, Math.max(64, height * 2))
         }
     }
 
@@ -834,6 +879,6 @@ Window {
             root.nativeDropRegistered = false;
         }
         if (typeof windowEffects !== "undefined")
-            windowEffects.applyFrostedGlass(root, false, root.lightTheme);
+            windowEffects.applyFrostedGlass(root, false, root.lightTheme, false, -1);
     }
 }

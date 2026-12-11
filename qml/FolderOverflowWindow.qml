@@ -33,25 +33,37 @@ Window {
     property bool showInnerBorder: false
     property color innerBorderColor: "transparent"
     property real revealProgress: expanded ? 1 : 0
+    property bool nativeDropRegistered: false
 
     signal collapseRequested()
     signal contextMenuStateChanged(bool open)
     signal iconDragStarted(int globalIndex)
 
+    function applyWindowEffects() {
+        if (typeof windowEffects === "undefined" || !root.visible)
+            return;
+        windowEffects.applyFrostedGlass(root, root.frostedGlassEnabled,
+                                        root.lightTheme, false,
+                                        root.surfaceRadius);
+    }
+
     function indexAtGlobalPosition(globalX, globalY) {
         if (!root.visualExpanded)
             return -1;
-        let localX = globalX - root.x - root.edgePadding;
-        let localY = globalY - root.y - root.edgePadding;
-        if (localX < 0 || localY < 0
-                || localX >= panel.gridWidth || localY >= panel.gridHeight)
+        if (globalX < root.x || globalY < root.y
+                || globalX >= root.x + root.width
+                || globalY >= root.y + root.height)
             return -1;
 
-        let column = Math.floor(localX / root.cellSize);
-        let row = Math.floor(localY / root.verticalCellSize);
-        if (column < 0 || column >= panel.panelColumns
-                || row < 0 || row >= panel.panelRows)
-            return -1;
+        let localX = Math.max(0, Math.min(panel.gridWidth - 1,
+                                          globalX - root.x - root.edgePadding));
+        let localY = Math.max(0, Math.min(panel.gridHeight - 1,
+                                          globalY - root.y - root.edgePadding));
+
+        let column = Math.max(0, Math.min(panel.panelColumns - 1,
+                                          Math.floor(localX / root.cellSize)));
+        let row = Math.max(0, Math.min(panel.panelRows - 1,
+                                       Math.floor(localY / root.verticalCellSize)));
 
         let offset;
         if (root.expansionDirection === "up")
@@ -157,17 +169,45 @@ Window {
         }
     }
 
+    onWidthChanged: if (visible && frostedGlassEnabled) Qt.callLater(applyWindowEffects)
+    onHeightChanged: if (visible && frostedGlassEnabled) Qt.callLater(applyWindowEffects)
+    onSurfaceRadiusChanged: if (visible && frostedGlassEnabled) Qt.callLater(applyWindowEffects)
+    onFrostedGlassEnabledChanged: Qt.callLater(applyWindowEffects)
+    onLightThemeChanged: Qt.callLater(applyWindowEffects)
+
+    Timer {
+        id: dropRegisterTimer
+        interval: 380
+        repeat: false
+        onTriggered: {
+            if (root.visible && !root.nativeDropRegistered && root.folderData
+                    && typeof dropHandler !== "undefined") {
+                dropHandler.registerWindowTarget(root, root.folderData, "addFile");
+                root.nativeDropRegistered = true;
+            }
+        }
+    }
+
     onVisibleChanged: {
-        if (typeof windowEffects === "undefined")
-            return;
         if (visible) {
             Qt.callLater(function() {
-                windowEffects.applyFrostedGlass(root, root.frostedGlassEnabled,
-                                                root.lightTheme, false);
-                windowEffects.raiseInDesktopLayer(root);
+                root.applyWindowEffects();
+                if (typeof windowEffects !== "undefined")
+                    windowEffects.raiseInDesktopLayer(root);
             });
+            if (!root.nativeDropRegistered)
+                dropRegisterTimer.restart();
         } else {
-            windowEffects.applyFrostedGlass(root, false, root.lightTheme, false);
+            dropRegisterTimer.stop();
         }
+    }
+
+    onClosing: {
+        if (root.nativeDropRegistered && typeof dropHandler !== "undefined") {
+            dropHandler.unregisterWindowTarget(root);
+            root.nativeDropRegistered = false;
+        }
+        if (typeof windowEffects !== "undefined")
+            windowEffects.applyFrostedGlass(root, false, root.lightTheme, false, -1);
     }
 }

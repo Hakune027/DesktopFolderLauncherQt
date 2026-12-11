@@ -131,11 +131,72 @@ private slots:
         manager.removeFolder(manager.rowCount() - 1);
     }
 
+    void lnkWithoutFilesystemTargetCanBeAddedAndReloaded()
+    {
+        // A .lnk file with no valid target mimics a PIDL-backed Store app shortcut
+        // where QFileInfo::exists() returns false on Windows even though the .lnk
+        // file itself exists on disk.
+        const QString lnkPath = QDir(m_dataDir).filePath(QStringLiteral("StoreApp.lnk"));
+        QFile lnkFile(lnkPath);
+        QVERIFY(lnkFile.open(QIODevice::WriteOnly));
+        lnkFile.write("L\0\0\0", 4);
+        lnkFile.close();
+
+        FolderManager manager;
+        manager.createFolder("Shortcut Test Folder");
+        auto *folder = qobject_cast<FolderData *>(manager.folderAt(manager.rowCount() - 1));
+        QVERIFY(folder);
+
+        folder->addFile(lnkPath);
+        QCOMPARE(folder->itemCount(), 1);
+
+        folder->items()->load();
+        QCOMPARE(folder->itemCount(), 1);
+        manager.removeFolder(manager.rowCount() - 1);
+    }
+
+    void moveItemReordersAcrossCompactAndOverflowBoundary()
+    {
+        FolderManager manager;
+        manager.setDefaultGridColumns(2);
+        manager.setDefaultGridRows(1);
+        manager.setDefaultOverflowMode(true);
+        manager.createFolder("Overflow Drag Folder");
+        auto *folder = qobject_cast<FolderData *>(manager.folderAt(manager.rowCount() - 1));
+        QVERIFY(folder);
+
+        QStringList paths;
+        for (int i = 0; i < 3; ++i) {
+            const QString filePath = QDir(m_dataDir).filePath(QStringLiteral("item_%1.txt").arg(i));
+            QFile f(filePath);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("ok");
+            f.close();
+            paths.append(filePath);
+            folder->addFile(filePath);
+        }
+        QCOMPARE(folder->itemCount(), 3);
+
+        // Move item from overflow (index 2) into compact slot (index 0)
+        folder->moveItem(2, 0);
+        auto *first = qobject_cast<AppItem *>(folder->items()->itemAt(0));
+        QVERIFY(first);
+        QCOMPARE(first->name(), QStringLiteral("item_2"));
+
+        // Move item from compact slot (index 0) back into overflow (index 2)
+        folder->moveItem(0, 2);
+        auto *last = qobject_cast<AppItem *>(folder->items()->itemAt(2));
+        QVERIFY(last);
+        QCOMPARE(last->name(), QStringLiteral("item_2"));
+
+        manager.removeFolder(manager.rowCount() - 1);
+    }
+
 private:
     QString m_dataDir;
 };
 
-// FolderManager uses QStandardPaths and therefore requires a QCoreApplication
-// with application metadata. APPLESS_MAIN leaves the writable test path empty.
-QTEST_GUILESS_MAIN(ModelTests)
+// FolderManager uses QStandardPaths and IconProvider uses QPixmap/QFileIconProvider,
+// so tests require a QApplication (run headless via QT_QPA_PLATFORM=offscreen).
+QTEST_MAIN(ModelTests)
 #include "model_tests.moc"
